@@ -68,16 +68,16 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 
 ### Installation (3 options)
 
-#### Option 1 — Prebuilt GitHub Release (Recommended)
+#### Option 1 — 1-Click Auto-Installer (Recommended)
 
-1. Download `seebooya-obs-mixer-v1.0.0-windows-x64.zip` from **Releases**.
-2. Extract the archive to any folder and close OBS Studio.
-3. Run **`install-plugin.bat`** and accept the Administrator prompt.
+1. Download **`install-plugin.bat`** from [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest) (only this single file is needed!).
+2. Close OBS Studio and run **`install-plugin.bat`** (accept Administrator prompt).
+3. It will automatically download the latest release from GitHub, extract it, and install the plugin + EN/RU locales into OBS Studio.
 
-#### Option 2 — Install from an existing file (`.dll` or `.zip`)
+#### Option 2 — Offline / Existing File (`.zip` or `.dll`)
 
-- Download **`obs-desktop-app-mixer.dll`** and **`install-plugin.bat`** into the same folder and run **`install-plugin.bat`**.
-- Or **drag and drop** an existing `.dll` / `.zip` directly onto `install-plugin.bat`, or pick it via the built-in file picker dialog (EN/RU locale files are downloaded automatically if missing locally).
+- Download **`seebooya-obs-mixer-v1.0.0-windows-x64.zip`**, extract it, and run **`install-plugin.bat`** (installs offline from the local files).
+- Or **drag and drop** any existing `.dll` / `.zip` directly onto **`install-plugin.bat`**.
 
 #### Option 3 — One-click local build from source (auto-downloads all dependencies)
 
@@ -129,16 +129,16 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 
 ### Установка (3 способа)
 
-#### Способ 1 — Готовый релиз из GitHub Releases (рекомендуется)
+#### Способ 1 — Автоустановщик в 1 клик (рекомендуется)
 
-1. Скачайте архив `seebooya-obs-mixer-v1.0.0-windows-x64.zip` из раздела **Releases**.
-2. Распакуйте архив в любую папку и закройте OBS Studio.
-3. Запустите **`install-plugin.bat`** и подтвердите права Администратора.
+1. Скачайте всего один файл **`install-plugin.bat`** из раздела [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest).
+2. Закройте OBS Studio и запустите **`install-plugin.bat`** (подтвердите права Администратора).
+3. Скрипт сам скачает последний релиз с GitHub, распакует его и установит плагин вместе с локализациями (EN/RU) в OBS Studio.
 
-#### Способ 2 — Установка из существующего файла (`.dll` или `.zip`)
+#### Способ 2 — Офлайн-установка из архива или `.dll`
 
-- Скачайте **`obs-desktop-app-mixer.dll`** и **`install-plugin.bat`** в одну папку и запустите **`install-plugin.bat`**.
-- Либо **перетащите** файл `.dll` / `.zip` прямо на `install-plugin.bat`, либо выберите его через встроенный диалог проводника (локализации EN/RU подтянутся с GitHub автоматически, если их нет рядом).
+- Скачайте **`seebooya-obs-mixer-v1.0.0-windows-x64.zip`**, распакуйте и запустите **`install-plugin.bat`** (установит локально без скачивания).
+- Либо **перетащите** любой готовый `.dll` или `.zip` прямо на **`install-plugin.bat`**.
 
 #### Способ 3 — Локальная сборка из исходников в 1 клик (с автозагрузкой компонентов)
 
