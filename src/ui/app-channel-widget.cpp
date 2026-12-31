@@ -456,6 +456,16 @@ FaderScaleWidget::FaderScaleWidget(QWidget *parent) : QWidget(parent)
 	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
 }
 
+void FaderScaleWidget::setMaxGainDb(float maxDb)
+{
+	const float clamped = (maxDb > kMaxDb + 0.5f) ? kExtendedMaxDb : kMaxDb;
+	if (std::fabs(maxGainDb_ - clamped) < 0.05f) {
+		return;
+	}
+	maxGainDb_ = clamped;
+	update();
+}
+
 void FaderScaleWidget::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
@@ -475,14 +485,18 @@ void FaderScaleWidget::paintEvent(QPaintEvent *)
 		const char *label;
 		bool highlight;
 	};
-	static constexpr ScaleMark kMarks[] = {
-		{12.0f, "+12", false},  {0.0f, "0", true},      {-12.0f, "-12", false},
-		{-30.0f, "-30", false}, {-60.0f, "-60", false},
+	const bool extended = (maxGainDb_ > kMaxDb + 0.5f);
+	const ScaleMark marks[] = {
+		{extended ? kExtendedMaxDb : kMaxDb, extended ? "+30" : "+12", false},
+		{0.0f, "0", true},
+		{-12.0f, "-12", false},
+		{-30.0f, "-30", false},
+		{-60.0f, "-60", false},
 	};
 
 	const qreal w = static_cast<qreal>(width());
-	for (const auto &m : kMarks) {
-		const double norm = static_cast<double>(dbToSliderNorm(m.db));
+	for (const auto &m : marks) {
+		const double norm = static_cast<double>(dbToSliderNorm(m.db, maxGainDb_));
 		const qreal y = bottom - norm * span;
 
 		QColor col = m.highlight ? colors.textPrimary : colors.textMuted;
@@ -507,12 +521,15 @@ void FaderScaleWidget::paintEvent(QPaintEvent *)
 // AppChannelWidget
 // ============================================================================
 
-AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientation orientation, QWidget *parent)
+AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientation orientation, float maxGainDb,
+				   QWidget *parent)
 	: QFrame(parent),
 	  channelId_(initial.channelId),
 	  exeKey_(initial.exeKey),
 	  fullDisplayName_(initial.displayName),
-	  orientation_(orientation)
+	  orientation_(orientation),
+	  maxGainDb_((maxGainDb > kMaxDb + 0.5f) ? kExtendedMaxDb : kMaxDb),
+	  lastGainDb_(initial.gainDb)
 {
 	setObjectName("AppChannelCard");
 	setFrameShape(QFrame::StyledPanel);
@@ -687,7 +704,8 @@ AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientati
 			return;
 		}
 		const float norm = static_cast<float>(val) / static_cast<float>(kSliderMax);
-		const float db = sliderNormToDb(norm);
+		const float db = sliderNormToDb(norm, maxGainDb_);
+		lastGainDb_ = db;
 		updateGainLabel(db, muteBtn_->isChecked());
 		emit gainChanged(QString::fromStdString(channelId_), db);
 	});
@@ -727,7 +745,31 @@ AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientati
 	connect(removeBtn_, &QToolButton::clicked, this,
 		[this]() { emit removeOfflineRequested(QString::fromStdString(channelId_)); });
 
+	if (faderScale_) {
+		faderScale_->setMaxGainDb(maxGainDb_);
+	}
 	updateFromSnapshot(initial);
+}
+
+void AppChannelWidget::setMaxGainDb(float maxDb)
+{
+	const float clamped = (maxDb > kMaxDb + 0.5f) ? kExtendedMaxDb : kMaxDb;
+	if (std::fabs(maxGainDb_ - clamped) < 0.05f) {
+		return;
+	}
+	maxGainDb_ = clamped;
+	if (faderScale_) {
+		faderScale_->setMaxGainDb(maxGainDb_);
+	}
+	if (!sliderDragging_ && volumeSlider_) {
+		updatingUi_ = true;
+		const int sliderVal =
+			static_cast<int>(std::lround(dbToSliderNorm(lastGainDb_, maxGainDb_) * kSliderMax));
+		if (volumeSlider_->value() != sliderVal) {
+			volumeSlider_->setValue(sliderVal);
+		}
+		updatingUi_ = false;
+	}
 }
 
 void AppChannelWidget::enterEvent(QEnterEvent *event)
@@ -753,7 +795,8 @@ void AppChannelWidget::changeEvent(QEvent *event)
 	if (event && (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange)) {
 		lastDbStyleMode_ = -1;
 		applyVisualStyles(true);
-		updateGainLabel(sliderNormToDb(static_cast<float>(volumeSlider_->value()) / kSliderMax), isMuted_);
+		updateGainLabel(sliderNormToDb(static_cast<float>(volumeSlider_->value()) / kSliderMax, maxGainDb_),
+				isMuted_);
 	}
 }
 
@@ -1057,8 +1100,10 @@ void AppChannelWidget::updateFromSnapshot(const ChannelSnapshot &snap)
 	volumeSlider_->setMutedVisual(snap.muted);
 	applyVisualStyles();
 
+	lastGainDb_ = snap.gainDb;
 	if (!sliderDragging_) {
-		const int sliderVal = static_cast<int>(std::lround(dbToSliderNorm(snap.gainDb) * kSliderMax));
+		const int sliderVal =
+			static_cast<int>(std::lround(dbToSliderNorm(snap.gainDb, maxGainDb_) * kSliderMax));
 		if (volumeSlider_->value() != sliderVal) {
 			volumeSlider_->setValue(sliderVal);
 		}

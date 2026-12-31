@@ -15,11 +15,11 @@ AppChannel::AppChannel(std::string channelId, ProcessMetadata meta, float initia
 	  exeFullPath_(std::move(meta.exeFullPath)),
 	  icon_(meta.icon.valid() ? std::make_shared<const IconRgba>(std::move(meta.icon)) : nullptr),
 	  pid_(meta.pid),
-	  gainDb_(std::clamp(initialGainDb, kMinDb, kMaxDb)),
+	  gainDb_(std::clamp(initialGainDb, kMinDb, kExtendedMaxDb)),
 	  muted_(initialMuted),
 	  pinned_(initialPinned),
 	  active_(meta.pid != 0),
-	  currentGainLinear_(initialMuted ? 0.0f : dbToLinear(std::clamp(initialGainDb, kMinDb, kMaxDb)))
+	  currentGainLinear_(initialMuted ? 0.0f : dbToLinear(std::clamp(initialGainDb, kMinDb, kExtendedMaxDb)))
 {
 }
 

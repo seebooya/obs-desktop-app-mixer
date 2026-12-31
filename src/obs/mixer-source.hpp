@@ -42,6 +42,7 @@ public:
 	MixerConfig config() const { return engine_.config(); }
 	void setAutoIncludeNewApps(bool enabled);
 	void setSoftLimiterEnabled(bool enabled);
+	void setExtendedBoostEnabled(bool enabled);
 	void setDeviceScope(win::DeviceScope scope);
 	win::DeviceScope deviceScope() const { return watcher_.deviceScope(); }
 

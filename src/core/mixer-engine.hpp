@@ -42,6 +42,7 @@ struct MixerPreset {
 struct MixerConfig {
 	bool autoIncludeNewApps = true; // true = new apps start unmuted at 0 dB; false = start muted (whitelist mode)
 	bool softLimiterEnabled = true;
+	bool extendedBoostEnabled = false; // false = max +12 dB; true = max +30 dB
 	float masterGainDb = 0.0f;
 };
 
@@ -54,6 +55,7 @@ public:
 
 	MixerConfig config() const;
 	void setConfig(const MixerConfig &cfg);
+	float maxGainDb() const;
 
 	// Registers or updates a live process channel. Returns the channel pointer for audio pushing.
 	std::shared_ptr<AppChannel> upsertProcessChannel(const ProcessMetadata &meta);
@@ -128,6 +130,7 @@ private:
 	};
 
 	bool isActiveSceneOverrideLocked() const;
+	float maxGainDbLocked() const noexcept { return config_.extendedBoostEnabled ? kExtendedMaxDb : kMaxDb; }
 	ProfileMap &activeProfileMapLocked();
 	const ProfileMap &activeProfileMapLocked() const;
 	void persistChannelLocked(const AppChannel &ch);

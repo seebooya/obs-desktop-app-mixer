@@ -21,11 +21,25 @@ MixerConfig MixerEngine::config() const
 	return config_;
 }
 
+float MixerEngine::maxGainDb() const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return maxGainDbLocked();
+}
+
 void MixerEngine::setConfig(const MixerConfig &cfg)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	config_ = cfg;
 	config_.masterGainDb = std::clamp(config_.masterGainDb, kMinDb, kMaxDb);
+	const float maxDb = maxGainDbLocked();
+	for (auto &ch : channels_) {
+		if (ch && ch->gainDb() > maxDb) {
+			ch->setGainDb(maxDb);
+			ch->triggerFadeMs(0);
+			persistChannelLocked(*ch);
+		}
+	}
 }
 
 std::string MixerEngine::makeChannelId(const std::string &exeKey, uint32_t pid, bool multipleInstances)
@@ -83,7 +97,7 @@ std::shared_ptr<AppChannel> MixerEngine::upsertProcessChannel(const ProcessMetad
 
 	auto profIt = activeProfiles.find(meta.exeKey);
 	if (profIt != activeProfiles.end()) {
-		initGainDb = profIt->second.gainDb;
+		initGainDb = std::clamp(profIt->second.gainDb, kMinDb, maxGainDbLocked());
 		initMuted = profIt->second.muted;
 		initSolo = profIt->second.solo;
 		initPinned = profIt->second.pinned;
@@ -217,13 +231,14 @@ void MixerEngine::applyActiveProfileMapLocked(uint32_t fadeDurationMs)
 			channels_.end());
 
 	// Update all live channels to match the target profile bucket (or defaults if absent)
+	const float maxDb = maxGainDbLocked();
 	for (auto &ch : channels_) {
 		if (!ch) {
 			continue;
 		}
 		auto it = targetMap.find(ch->exeKey());
 		if (it != targetMap.end()) {
-			ch->setGainDb(it->second.gainDb);
+			ch->setGainDb(std::clamp(it->second.gainDb, kMinDb, maxDb));
 			ch->setMuted(it->second.muted);
 			ch->setSolo(it->second.solo);
 			ch->setPinned(it->second.pinned);
@@ -249,7 +264,8 @@ void MixerEngine::applyActiveProfileMapLocked(uint32_t fadeDurationMs)
 			meta.exeKey = prof.exeKey;
 			meta.exeName = prof.exeKey;
 			meta.windowTitle = prof.lastDisplayName.empty() ? prof.exeKey : prof.lastDisplayName;
-			auto ch = std::make_shared<AppChannel>(prof.exeKey, meta, prof.gainDb, prof.muted, true);
+			auto ch = std::make_shared<AppChannel>(
+				prof.exeKey, meta, std::clamp(prof.gainDb, kMinDb, maxDb), prof.muted, true);
 			ch->setActive(false);
 			channels_.push_back(std::move(ch));
 		}
@@ -276,9 +292,10 @@ std::vector<SavedAppProfile> MixerEngine::serializeProfileMapLocked(const Profil
 void MixerEngine::setChannelGainDb(const std::string &channelId, float db)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	const float clamped = std::clamp(db, kMinDb, maxGainDbLocked());
 	for (auto &ch : channels_) {
 		if (ch->channelId() == channelId) {
-			ch->setGainDb(db);
+			ch->setGainDb(clamped);
 			ch->triggerFadeMs(0);
 			persistChannelLocked(*ch);
 			return;

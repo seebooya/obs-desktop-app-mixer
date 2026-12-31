@@ -66,7 +66,10 @@ public:
 	void updateMetadata(const ProcessMetadata &meta);
 
 	float gainDb() const noexcept { return gainDb_.load(std::memory_order_acquire); }
-	void setGainDb(float db) noexcept { gainDb_.store(std::clamp(db, kMinDb, kMaxDb), std::memory_order_release); }
+	void setGainDb(float db) noexcept
+	{
+		gainDb_.store(std::clamp(db, kMinDb, kExtendedMaxDb), std::memory_order_release);
+	}
 
 	bool muted() const noexcept { return muted_.load(std::memory_order_acquire); }
 	void setMuted(bool m) noexcept { muted_.store(m, std::memory_order_release); }

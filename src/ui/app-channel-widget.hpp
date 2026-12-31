@@ -78,19 +78,24 @@ private:
 class FaderScaleWidget : public QWidget {
 public:
 	explicit FaderScaleWidget(QWidget *parent = nullptr);
+	void setMaxGainDb(float maxDb);
 
 protected:
 	void paintEvent(QPaintEvent *event) override;
+
+private:
+	float maxGainDb_ = kMaxDb;
 };
 
 class AppChannelWidget : public QFrame {
 	Q_OBJECT
 public:
 	explicit AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientation orientation = Qt::Horizontal,
-				  QWidget *parent = nullptr);
+				  float maxGainDb = kMaxDb, QWidget *parent = nullptr);
 
 	const std::string &channelId() const noexcept { return channelId_; }
 	Qt::Orientation orientation() const noexcept { return orientation_; }
+	void setMaxGainDb(float maxDb);
 	void updateFromSnapshot(const ChannelSnapshot &snap);
 
 signals:
@@ -116,6 +121,8 @@ private:
 	std::string exeKey_;
 	std::string fullDisplayName_;
 	Qt::Orientation orientation_ = Qt::Horizontal;
+	float maxGainDb_ = kMaxDb;
+	float lastGainDb_ = 0.0f;
 	bool iconLoaded_ = false;
 	bool isActive_ = true;
 	bool isMuted_ = false;

@@ -55,6 +55,15 @@ void testGainMath()
 		EXPECT_NEAR(roundtrip, db, 0.05f);
 	}
 
+	// Extended boost (+30 dB) slider mapping roundtrip (unity 0 dB stays at 80%)
+	EXPECT_NEAR(sliderNormToDb(kUnitySliderPos, kExtendedMaxDb), 0.0f, 1e-4f);
+	EXPECT_NEAR(sliderNormToDb(1.0f, kExtendedMaxDb), kExtendedMaxDb, 1e-4f);
+	for (float db : {-24.0f, 0.0f, 6.0f, 15.0f, 24.0f, 30.0f}) {
+		const float norm = dbToSliderNorm(db, kExtendedMaxDb);
+		const float roundtrip = sliderNormToDb(norm, kExtendedMaxDb);
+		EXPECT_NEAR(roundtrip, db, 0.05f);
+	}
+
 	// Soft limiter: transparent below 0.90, strictly bounded < 1.0 above
 	EXPECT_NEAR(softLimitSample(0.5f), 0.5f, 1e-6f);
 	EXPECT_NEAR(softLimitSample(-0.85f), -0.85f, 1e-6f);
@@ -560,6 +569,51 @@ void testCopySceneProfilesAndPresets()
 	EXPECT(restored.exportPresets().empty());
 }
 
+void testExtendedBoostRange()
+{
+	MixerEngine engine(48000);
+
+	ProcessMetadata meta;
+	meta.pid = 7001;
+	meta.exeName = "QuietApp.exe";
+	meta.exeKey = "quietapp.exe";
+	meta.windowTitle = "Quiet App";
+
+	auto ch = engine.upsertProcessChannel(meta);
+	EXPECT(ch != nullptr);
+
+	// Default mode clamps at +12 dB
+	EXPECT_NEAR(engine.maxGainDb(), kMaxDb, 1e-4f);
+	engine.setChannelGainDb(ch->channelId(), 25.0f);
+	EXPECT_NEAR(ch->gainDb(), kMaxDb, 1e-4f);
+
+	// Enabling extended boost allows up to +30 dB
+	MixerConfig cfg = engine.config();
+	cfg.extendedBoostEnabled = true;
+	engine.setConfig(cfg);
+	EXPECT_NEAR(engine.maxGainDb(), kExtendedMaxDb, 1e-4f);
+	engine.setChannelGainDb(ch->channelId(), 24.0f);
+	EXPECT_NEAR(ch->gainDb(), 24.0f, 1e-4f);
+	engine.setChannelGainDb(ch->channelId(), 40.0f);
+	EXPECT_NEAR(ch->gainDb(), kExtendedMaxDb, 1e-4f);
+
+	// Persistence preserves +30 dB when restored with extended boost enabled
+	const auto saved = engine.exportProfiles();
+	MixerEngine restored(48000);
+	restored.importProfiles(saved);
+	MixerConfig rCfg = restored.config();
+	rCfg.extendedBoostEnabled = true;
+	restored.setConfig(rCfg);
+	auto rCh = restored.upsertProcessChannel(meta);
+	EXPECT(rCh != nullptr);
+	EXPECT_NEAR(rCh->gainDb(), kExtendedMaxDb, 1e-4f);
+
+	// Disabling extended boost safely clamps live channels back to +12 dB
+	rCfg.extendedBoostEnabled = false;
+	restored.setConfig(rCfg);
+	EXPECT_NEAR(rCh->gainDb(), kMaxDb, 1e-4f);
+}
+
 } // namespace
 
 int main()
@@ -573,6 +627,7 @@ int main()
 	testSmoothSceneTransitionFade();
 	testIgnoredApps();
 	testCopySceneProfilesAndPresets();
+	testExtendedBoostRange();
 
 	if (gFailures == 0) {
 		std::cout << "All Desktop App Audio Mixer core tests PASSED.\n";

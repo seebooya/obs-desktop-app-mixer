@@ -28,6 +28,7 @@ namespace {
 
 constexpr const char *kPropAutoInclude = "auto_include_new_apps";
 constexpr const char *kPropSoftLimiter = "soft_limiter";
+constexpr const char *kPropExtendedBoost = "extended_boost_30db";
 constexpr const char *kPropDeviceScope = "device_scope";
 constexpr const char *kPropProfiles = "app_profiles";
 constexpr const char *kPropSceneOverrides = "scene_overrides";
@@ -194,6 +195,7 @@ void MixerSourceController::applySettings(obs_data_t *settings, bool loadProfile
 	MixerConfig cfg = engine_.config();
 	cfg.autoIncludeNewApps = obs_data_get_bool(settings, kPropAutoInclude);
 	cfg.softLimiterEnabled = obs_data_get_bool(settings, kPropSoftLimiter);
+	cfg.extendedBoostEnabled = obs_data_get_bool(settings, kPropExtendedBoost);
 	engine_.setConfig(cfg);
 
 	const int scopeInt = static_cast<int>(obs_data_get_int(settings, kPropDeviceScope));
@@ -304,6 +306,7 @@ void MixerSourceController::saveToSettings(obs_data_t *settings) const
 	const MixerConfig cfg = engine_.config();
 	obs_data_set_bool(settings, kPropAutoInclude, cfg.autoIncludeNewApps);
 	obs_data_set_bool(settings, kPropSoftLimiter, cfg.softLimiterEnabled);
+	obs_data_set_bool(settings, kPropExtendedBoost, cfg.extendedBoostEnabled);
 	obs_data_set_int(settings, kPropDeviceScope, static_cast<long long>(watcher_.deviceScope()));
 
 	obs_data_array_t *arr = serializeProfilesArray(engine_.exportProfiles());
@@ -377,6 +380,14 @@ void MixerSourceController::setSoftLimiterEnabled(bool enabled)
 {
 	MixerConfig cfg = engine_.config();
 	cfg.softLimiterEnabled = enabled;
+	engine_.setConfig(cfg);
+	persistNow();
+}
+
+void MixerSourceController::setExtendedBoostEnabled(bool enabled)
+{
+	MixerConfig cfg = engine_.config();
+	cfg.extendedBoostEnabled = enabled;
 	engine_.setConfig(cfg);
 	persistNow();
 }
@@ -602,6 +613,7 @@ void mixerSourceGetDefaults(obs_data_t *settings)
 {
 	obs_data_set_default_bool(settings, kPropAutoInclude, true);
 	obs_data_set_default_bool(settings, kPropSoftLimiter, true);
+	obs_data_set_default_bool(settings, kPropExtendedBoost, false);
 	obs_data_set_default_int(settings, kPropDeviceScope,
 				 static_cast<long long>(win::DeviceScope::DefaultAndCommunications));
 }
@@ -622,6 +634,7 @@ obs_properties_t *mixerSourceGetProperties(void *)
 
 	obs_properties_add_bool(props, kPropAutoInclude, obs_module_text("Prop.AutoIncludeNewApps"));
 	obs_properties_add_bool(props, kPropSoftLimiter, obs_module_text("Prop.SoftLimiter"));
+	obs_properties_add_bool(props, kPropExtendedBoost, obs_module_text("Prop.ExtendedBoost"));
 
 	obs_properties_add_text(props, "dock_hint", obs_module_text("Prop.DockHint"), OBS_TEXT_INFO);
 

@@ -1121,6 +1121,16 @@ void MixerDockWidget::onShowSettingsMenu()
 			}
 		});
 
+		QAction *extBoost = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ExtendedBoost")));
+		extBoost->setCheckable(true);
+		extBoost->setChecked(cfg.extendedBoostEnabled);
+		connect(extBoost, &QAction::triggered, this, [this](bool checked) {
+			if (auto c = currentController()) {
+				c->setExtendedBoostEnabled(checked);
+				onRefreshTick();
+			}
+		});
+
 		QAction *onlyAudible = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ShowOnlyAudible")));
 		onlyAudible->setCheckable(true);
 		onlyAudible->setChecked(showOnlyAudible_);
@@ -1544,10 +1554,12 @@ void MixerDockWidget::rebuildOrUpdateChannels(const std::vector<ChannelSnapshot>
 
 	// Create missing widgets & update existing ones
 	const Qt::Orientation cardOrientation = verticalLayout_ ? Qt::Vertical : Qt::Horizontal;
+	auto ctrl = currentController();
+	const float maxGainDb = (ctrl && ctrl->config().extendedBoostEnabled) ? kExtendedMaxDb : kMaxDb;
 	for (const auto *snap : visible) {
 		auto it = channelWidgets_.find(snap->channelId);
 		if (it == channelWidgets_.end()) {
-			auto *card = new AppChannelWidget(*snap, cardOrientation, listContainer_);
+			auto *card = new AppChannelWidget(*snap, cardOrientation, maxGainDb, listContainer_);
 
 			connect(card, &AppChannelWidget::gainChanged, this, [this](const QString &id, float db) {
 				if (auto c = currentController()) {
@@ -1586,6 +1598,7 @@ void MixerDockWidget::rebuildOrUpdateChannels(const std::vector<ChannelSnapshot>
 			// Insert before the trailing stretch
 			listLayout_->insertWidget(std::max(0, listLayout_->count() - 1), card);
 		} else {
+			it->second->setMaxGainDb(maxGainDb);
 			it->second->updateFromSnapshot(*snap);
 		}
 	}
