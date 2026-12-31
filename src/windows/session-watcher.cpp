@@ -28,7 +28,8 @@ class DeviceNotificationClient final
 	: public RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase, IMMNotificationClient> {
 public:
 	DeviceNotificationClient(HANDLE wakeEvent, std::atomic<bool> &dirtyFlag)
-		: wakeEvent_(wakeEvent), dirtyFlag_(dirtyFlag)
+		: wakeEvent_(wakeEvent),
+		  dirtyFlag_(dirtyFlag)
 	{
 	}
 
@@ -101,11 +102,8 @@ void clearWatchedManagers(std::vector<WatchedManager> &managers)
 	managers.clear();
 }
 
-void attachDeviceManager(
-	IMMDevice *device,
-	HANDLE wakeEvent,
-	std::unordered_set<std::wstring> &seenIds,
-	std::vector<WatchedManager> &outManagers)
+void attachDeviceManager(IMMDevice *device, HANDLE wakeEvent, std::unordered_set<std::wstring> &seenIds,
+			 std::vector<WatchedManager> &outManagers)
 {
 	if (!device) {
 		return;
@@ -134,11 +132,8 @@ void attachDeviceManager(
 	}
 }
 
-void rebuildWatchedManagers(
-	IMMDeviceEnumerator *enumerator,
-	DeviceScope scope,
-	HANDLE wakeEvent,
-	std::vector<WatchedManager> &managers)
+void rebuildWatchedManagers(IMMDeviceEnumerator *enumerator, DeviceScope scope, HANDLE wakeEvent,
+			    std::vector<WatchedManager> &managers)
 {
 	clearWatchedManagers(managers);
 	if (!enumerator) {
@@ -160,7 +155,8 @@ void rebuildWatchedManagers(
 		}
 	} else {
 		ComPtr<IMMDeviceCollection> collection;
-		if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection)) && collection) {
+		if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection)) &&
+		    collection) {
 			UINT count = 0;
 			collection->GetCount(&count);
 			for (UINT i = 0; i < count; ++i) {
@@ -278,8 +274,7 @@ void SessionWatcher::threadMain()
 	const bool shouldUninit = SUCCEEDED(comHr);
 
 	ComPtr<IMMDeviceEnumerator> enumerator;
-	HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-				      __uuidof(IMMDeviceEnumerator),
+	HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
 				      reinterpret_cast<void **>(enumerator.GetAddressOf()));
 
 	ComPtr<DeviceNotificationClient> devNotify;
@@ -292,31 +287,21 @@ void SessionWatcher::threadMain()
 
 	std::vector<WatchedManager> managers;
 	std::unordered_map<uint32_t, std::unique_ptr<ProcessCapture>> captures;
+	std::unordered_set<uint32_t> lastRawCandidates;
+	std::unordered_set<uint32_t> lastPriorityCandidates;
+	int idleTicksSinceTitleRefresh = 0;
 
-	auto scanOnce = [&]() {
+	auto scanOnce = [&](bool forceFullRefresh) {
 		if (devicesDirty_.exchange(false, std::memory_order_acq_rel)) {
 			rebuildWatchedManagers(enumerator.Get(), deviceScope(), wakeEvent_, managers);
+			forceFullRefresh = true;
 		}
 
-		// 1. Snapshot running processes and visible windows
-		const std::vector<ProcessNode> procTree = snapshotProcessTree();
-		std::unordered_set<uint32_t> alivePids;
-		alivePids.reserve(procTree.size());
-		for (const auto &n : procTree) {
-			alivePids.insert(n.pid);
-		}
-
-		const std::vector<WindowEntry> openWindows = enumerateVisibleWindows(selfPid_);
-		std::unordered_map<uint32_t, WindowEntry> windowsByPid;
-		windowsByPid.reserve(openWindows.size());
-		for (const auto &w : openWindows) {
-			// Keep the first (top-most Z-order) visible window per PID
-			windowsByPid.try_emplace(w.pid, w);
-		}
-
-		// 2. Collect candidate PIDs from WASAPI audio sessions
+		// 1. Collect candidate PIDs cheaply from WASAPI audio sessions first (skip OS snapshots if unchanged)
 		std::vector<uint32_t> candidatePids;
 		std::unordered_set<uint32_t> seenCandidates;
+		std::unordered_set<uint32_t> activeOrManualPids;
+		std::unordered_set<uint32_t> manualPidsSnapshot;
 
 		for (const auto &wm : managers) {
 			if (!wm.manager) {
@@ -353,34 +338,84 @@ void SessionWatcher::threadMain()
 				if (FAILED(ctrl2->GetProcessId(&pid)) || pid == 0 || pid == selfPid_) {
 					continue;
 				}
-				if (alivePids.find(pid) == alivePids.end()) {
-					continue;
-				}
 
 				if (seenCandidates.insert(pid).second) {
 					candidatePids.push_back(pid);
 				}
+				if (state == AudioSessionStateActive) {
+					activeOrManualPids.insert(pid);
+				}
 			}
 		}
 
-		// 3. Include manually pinned/added PIDs (clean up dead ones)
+		// 2. Include manually added PIDs
+		{
+			std::lock_guard<std::mutex> lock(manualMutex_);
+			for (uint32_t pid : manualPids_) {
+				if (seenCandidates.insert(pid).second) {
+					candidatePids.push_back(pid);
+				}
+				activeOrManualPids.insert(pid);
+				manualPidsSnapshot.insert(pid);
+			}
+		}
+
+		bool anyCaptureStopped = false;
+		for (const auto &[pid, cap] : captures) {
+			if (!cap || !cap->isRunning()) {
+				anyCaptureStopped = true;
+				break;
+			}
+		}
+
+		// Fast path: skip heavy CreateToolhelp32Snapshot + EnumWindows + OpenProcess when nothing changed
+		// (periodically refresh window titles every ~3rd idle tick = ~10.5 s)
+		const bool candidatesChanged = (seenCandidates != lastRawCandidates) ||
+					       (activeOrManualPids != lastPriorityCandidates);
+		if (!forceFullRefresh && !candidatesChanged && !anyCaptureStopped) {
+			if (++idleTicksSinceTitleRefresh < 3) {
+				return;
+			}
+		}
+		idleTicksSinceTitleRefresh = 0;
+		lastRawCandidates = seenCandidates;
+		lastPriorityCandidates = activeOrManualPids;
+
+		// 3. Snapshot running processes and visible windows only when needed
+		const std::vector<ProcessNode> procTree = snapshotProcessTree();
+		std::unordered_set<uint32_t> alivePids;
+		alivePids.reserve(procTree.size());
+		for (const auto &n : procTree) {
+			alivePids.insert(n.pid);
+		}
+
+		candidatePids.erase(
+			std::remove_if(candidatePids.begin(), candidatePids.end(),
+				       [&](uint32_t pid) { return alivePids.find(pid) == alivePids.end(); }),
+			candidatePids.end());
 		{
 			std::lock_guard<std::mutex> lock(manualMutex_);
 			for (auto it = manualPids_.begin(); it != manualPids_.end();) {
 				if (alivePids.find(*it) == alivePids.end()) {
 					it = manualPids_.erase(it);
 				} else {
-					if (seenCandidates.insert(*it).second) {
-						candidatePids.push_back(*it);
-					}
 					++it;
 				}
 			}
 		}
 
+		const std::vector<WindowEntry> openWindows = enumerateVisibleWindows(selfPid_);
+		std::unordered_map<uint32_t, WindowEntry> windowsByPid;
+		windowsByPid.reserve(openWindows.size());
+		for (const auto &w : openWindows) {
+			// Keep the first (top-most Z-order) visible window per PID
+			windowsByPid.try_emplace(w.pid, w);
+		}
+
 		// 4. Deduplicate parent/child trees so audio is never captured twice
-		const std::vector<uint32_t> targetPids =
-			deduplicateProcessTrees(procTree, candidatePids, selfPid_);
+		//    (while ensuring launchers like steam.exe / explorer.exe yield to games like deadlock.exe)
+		const std::vector<uint32_t> targetPids = deduplicateProcessTrees(
+			procTree, candidatePids, selfPid_, activeOrManualPids, manualPidsSnapshot);
 		std::unordered_set<uint32_t> targetSet(targetPids.begin(), targetPids.end());
 
 		// 5. Stop captures for processes that are gone or subsumed by a parent tree
@@ -401,14 +436,25 @@ void SessionWatcher::threadMain()
 
 		// 6. Start captures for newly discovered PIDs and refresh titles for existing ones
 		for (uint32_t pid : targetPids) {
-			const bool isNew = captures.find(pid) == captures.end();
+			auto capIt = captures.find(pid);
+			const bool isNew = (capIt == captures.end());
 			const ProcessMetadata meta = buildProcessMetadata(pid, procTree, windowsByPid, isNew);
 			auto channel = engine_.upsertProcessChannel(meta);
 
-			if (isNew && channel) {
-				auto cap = std::make_unique<ProcessCapture>(
-					pid, sampleRate_, channel,
-					[this](uint32_t) { triggerRescan(); });
+			if (!channel) {
+				// App is ignored/excluded: stop any existing capture immediately
+				if (!isNew) {
+					if (capIt->second) {
+						capIt->second->stop();
+					}
+					captures.erase(capIt);
+				}
+				continue;
+			}
+
+			if (isNew) {
+				auto cap = std::make_unique<ProcessCapture>(pid, sampleRate_, channel,
+									    [this](uint32_t) { triggerRescan(); });
 				cap->start();
 				captures.emplace(pid, std::move(cap));
 			}
@@ -416,15 +462,15 @@ void SessionWatcher::threadMain()
 	};
 
 	// Perform initial scan immediately
-	scanOnce();
+	scanOnce(true);
 
 	HANDLE waitHandles[2] = {stopEvent_, wakeEvent_};
 	while (running_.load(std::memory_order_acquire)) {
-		const DWORD res = WaitForMultipleObjects(2, waitHandles, FALSE, 750);
+		const DWORD res = WaitForMultipleObjects(2, waitHandles, FALSE, 3500);
 		if (res == WAIT_OBJECT_0) {
 			break;
 		}
-		scanOnce();
+		scanOnce(res == WAIT_OBJECT_0 + 1);
 	}
 
 	// Clean shutdown: stop all capture workers and unregister COM callbacks before CoUninitialize

@@ -40,6 +40,10 @@ std::shared_ptr<AppChannel> MixerEngine::upsertProcessChannel(const ProcessMetad
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 
+	if (!meta.exeKey.empty() && ignoredApps_.find(meta.exeKey) != ignoredApps_.end()) {
+		return nullptr;
+	}
+
 	// 1. Check if this exact PID is already tracked
 	for (auto &ch : channels_) {
 		if (meta.pid != 0 && ch->pid() == meta.pid) {
@@ -50,10 +54,13 @@ std::shared_ptr<AppChannel> MixerEngine::upsertProcessChannel(const ProcessMetad
 	}
 
 	// 2. Check if there is an offline (pid == 0) pinned channel for the same exeKey to reattach to
+	const ProfileMap &activeProfiles = activeProfileMapLocked();
 	for (auto &ch : channels_) {
 		if (ch->exeKey() == meta.exeKey && ch->pid() == 0) {
 			ch->setPid(meta.pid);
 			ch->updateMetadata(meta);
+			auto profIt = activeProfiles.find(meta.exeKey);
+			ch->setSolo(profIt != activeProfiles.end() ? profIt->second.solo : false);
 			ch->setActive(true);
 			return ch;
 		}
@@ -71,24 +78,25 @@ std::shared_ptr<AppChannel> MixerEngine::upsertProcessChannel(const ProcessMetad
 	// 4. Load initial settings from active profile bucket (scene override or shared) or defaults
 	float initGainDb = 0.0f;
 	bool initMuted = !config_.autoIncludeNewApps;
+	bool initSolo = false;
 	bool initPinned = false;
 
-	const ProfileMap &activeProfiles = activeProfileMapLocked();
 	auto profIt = activeProfiles.find(meta.exeKey);
 	if (profIt != activeProfiles.end()) {
 		initGainDb = profIt->second.gainDb;
 		initMuted = profIt->second.muted;
+		initSolo = profIt->second.solo;
 		initPinned = profIt->second.pinned;
 	}
 
 	std::string id = makeChannelId(meta.exeKey, meta.pid, hasLiveSibling);
 	// Ensure uniqueness even in edge cases
-	while (std::any_of(channels_.begin(), channels_.end(),
-			   [&](const auto &c) { return c->channelId() == id; })) {
+	while (std::any_of(channels_.begin(), channels_.end(), [&](const auto &c) { return c->channelId() == id; })) {
 		id += "_" + std::to_string(meta.pid);
 	}
 
 	auto channel = std::make_shared<AppChannel>(id, meta, initGainDb, initMuted, initPinned);
+	channel->setSolo(initSolo);
 	channels_.push_back(channel);
 	return channel;
 }
@@ -183,6 +191,9 @@ void MixerEngine::persistChannelLocked(const AppChannel &ch)
 	}
 	prof.gainDb = snap.gainDb;
 	prof.muted = snap.muted;
+	if (snap.active) {
+		prof.solo = snap.solo;
+	}
 	prof.pinned = snap.pinned;
 }
 
@@ -201,10 +212,9 @@ void MixerEngine::applyActiveProfileMapLocked(uint32_t fadeDurationMs)
 	const bool defaultMuted = !config_.autoIncludeNewApps;
 
 	// Remove offline channels from previous bucket
-	channels_.erase(
-		std::remove_if(channels_.begin(), channels_.end(),
-			       [](const auto &ch) { return !ch || !ch->active(); }),
-		channels_.end());
+	channels_.erase(std::remove_if(channels_.begin(), channels_.end(),
+				       [](const auto &ch) { return !ch || !ch->active(); }),
+			channels_.end());
 
 	// Update all live channels to match the target profile bucket (or defaults if absent)
 	for (auto &ch : channels_) {
@@ -215,24 +225,24 @@ void MixerEngine::applyActiveProfileMapLocked(uint32_t fadeDurationMs)
 		if (it != targetMap.end()) {
 			ch->setGainDb(it->second.gainDb);
 			ch->setMuted(it->second.muted);
+			ch->setSolo(it->second.solo);
 			ch->setPinned(it->second.pinned);
 		} else {
 			ch->setGainDb(0.0f);
 			ch->setMuted(defaultMuted);
+			ch->setSolo(false);
 			ch->setPinned(false);
 		}
-		ch->setSolo(false);
 		ch->triggerFadeMs(fadeDurationMs);
 	}
 
 	// Re-create offline pinned channels defined in the target profile bucket
 	for (const auto &[key, prof] : targetMap) {
-		if (!prof.pinned || key.empty()) {
+		if (!prof.pinned || key.empty() || ignoredApps_.find(key) != ignoredApps_.end()) {
 			continue;
 		}
-		const bool alreadyLive = std::any_of(channels_.begin(), channels_.end(), [&](const auto &c) {
-			return c && c->exeKey() == key;
-		});
+		const bool alreadyLive = std::any_of(channels_.begin(), channels_.end(),
+						     [&](const auto &c) { return c && c->exeKey() == key; });
 		if (!alreadyLive) {
 			ProcessMetadata meta;
 			meta.pid = 0;
@@ -256,7 +266,7 @@ std::vector<SavedAppProfile> MixerEngine::serializeProfileMapLocked(const Profil
 			continue;
 		}
 		// Persist any profile that differs from the default state
-		if (std::fabs(prof.gainDb) > 0.05f || prof.muted != defaultMuted || prof.pinned) {
+		if (std::fabs(prof.gainDb) > 0.05f || prof.muted != defaultMuted || prof.solo || prof.pinned) {
 			out.push_back(prof);
 		}
 	}
@@ -292,11 +302,20 @@ void MixerEngine::setChannelMuted(const std::string &channelId, bool muted)
 void MixerEngine::setChannelSolo(const std::string &channelId, bool solo)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	bool found = false;
 	for (auto &ch : channels_) {
 		if (ch->channelId() == channelId) {
 			ch->setSolo(solo);
-			ch->triggerFadeMs(0);
-			return;
+			persistChannelLocked(*ch);
+			found = true;
+			break;
+		}
+	}
+	if (found) {
+		for (auto &ch : channels_) {
+			if (ch && ch->active()) {
+				ch->triggerFadeMs(0);
+			}
 		}
 	}
 }
@@ -341,6 +360,134 @@ void MixerEngine::resetAllLevels()
 	for (auto &[key, prof] : activeProfileMapLocked()) {
 		prof.gainDb = 0.0f;
 		prof.muted = false;
+		prof.solo = false;
+	}
+}
+
+void MixerEngine::ignoreApp(const std::string &exeKey, const std::string &displayName)
+{
+	if (exeKey.empty()) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	std::string label = displayName;
+	if (label.empty()) {
+		for (const auto &ch : channels_) {
+			if (ch && ch->exeKey() == exeKey) {
+				label = ch->snapshot().displayName;
+				break;
+			}
+		}
+	}
+	if (label.empty()) {
+		label = exeKey;
+	}
+	ignoredApps_[exeKey] = label;
+
+	channels_.erase(std::remove_if(channels_.begin(), channels_.end(),
+				       [&](const auto &ch) { return !ch || ch->exeKey() == exeKey; }),
+			channels_.end());
+}
+
+void MixerEngine::unignoreApp(const std::string &exeKey)
+{
+	if (exeKey.empty()) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (ignoredApps_.erase(exeKey) == 0) {
+		return;
+	}
+	// If this app is pinned in the active profile bucket, immediately restore its offline card
+	const ProfileMap &targetMap = activeProfileMapLocked();
+	auto it = targetMap.find(exeKey);
+	if (it != targetMap.end() && it->second.pinned) {
+		const bool alreadyPresent = std::any_of(channels_.begin(), channels_.end(),
+							[&](const auto &c) { return c && c->exeKey() == exeKey; });
+		if (!alreadyPresent) {
+			const auto &prof = it->second;
+			ProcessMetadata meta;
+			meta.pid = 0;
+			meta.exeKey = prof.exeKey;
+			meta.exeName = prof.exeKey;
+			meta.windowTitle = prof.lastDisplayName.empty() ? prof.exeKey : prof.lastDisplayName;
+			auto ch = std::make_shared<AppChannel>(prof.exeKey, meta, prof.gainDb, prof.muted, true);
+			ch->setActive(false);
+			channels_.push_back(std::move(ch));
+		}
+	}
+}
+
+void MixerEngine::clearIgnoredApps()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (ignoredApps_.empty()) {
+		return;
+	}
+	ignoredApps_.clear();
+	// Restore any offline pinned channels from the active profile
+	const ProfileMap &targetMap = activeProfileMapLocked();
+	for (const auto &[key, prof] : targetMap) {
+		if (!prof.pinned || key.empty()) {
+			continue;
+		}
+		const bool alreadyPresent = std::any_of(channels_.begin(), channels_.end(),
+							[&](const auto &c) { return c && c->exeKey() == key; });
+		if (!alreadyPresent) {
+			ProcessMetadata meta;
+			meta.pid = 0;
+			meta.exeKey = prof.exeKey;
+			meta.exeName = prof.exeKey;
+			meta.windowTitle = prof.lastDisplayName.empty() ? prof.exeKey : prof.lastDisplayName;
+			auto ch = std::make_shared<AppChannel>(prof.exeKey, meta, prof.gainDb, prof.muted, true);
+			ch->setActive(false);
+			channels_.push_back(std::move(ch));
+		}
+	}
+}
+
+bool MixerEngine::isAppIgnored(const std::string &exeKey) const
+{
+	if (exeKey.empty()) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	return ignoredApps_.find(exeKey) != ignoredApps_.end();
+}
+
+std::vector<IgnoredAppEntry> MixerEngine::listIgnoredApps() const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	std::vector<IgnoredAppEntry> out;
+	out.reserve(ignoredApps_.size());
+	for (const auto &[key, name] : ignoredApps_) {
+		out.push_back(IgnoredAppEntry{key, name});
+	}
+	std::sort(out.begin(), out.end(), [](const IgnoredAppEntry &a, const IgnoredAppEntry &b) {
+		if (a.displayName != b.displayName) {
+			return a.displayName < b.displayName;
+		}
+		return a.exeKey < b.exeKey;
+	});
+	return out;
+}
+
+void MixerEngine::importIgnoredApps(const std::vector<IgnoredAppEntry> &entries)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	ignoredApps_.clear();
+	for (const auto &e : entries) {
+		if (!e.exeKey.empty()) {
+			ignoredApps_[e.exeKey] = e.displayName.empty() ? e.exeKey : e.displayName;
+		}
+	}
+	if (!ignoredApps_.empty()) {
+		channels_.erase(std::remove_if(channels_.begin(), channels_.end(),
+					       [&](const auto &ch) {
+						       return !ch ||
+							      ignoredApps_.find(ch->exeKey()) != ignoredApps_.end();
+					       }),
+				channels_.end());
 	}
 }
 
@@ -430,6 +577,111 @@ bool MixerEngine::removeSceneOverride(const std::string &sceneKey, uint32_t tran
 	return true;
 }
 
+bool MixerEngine::copyProfileToScene(const std::string &sourceSceneKey, const std::string &targetSceneKey,
+				     const std::string &targetSceneName, uint32_t transitionDurationMs)
+{
+	if (targetSceneKey.empty()) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	syncLiveChannelsToActiveMapLocked();
+
+	ProfileMap copied;
+	if (sourceSceneKey.empty()) {
+		copied = sharedProfiles_;
+	} else {
+		auto srcIt = sceneOverrides_.find(sourceSceneKey);
+		if (srcIt != sceneOverrides_.end()) {
+			copied = srcIt->second.profiles;
+		} else if (sourceSceneKey == activeSceneKey_) {
+			// Active scene is currently using the shared profile -> snapshot shared into target
+			copied = sharedProfiles_;
+		} else {
+			return false;
+		}
+	}
+
+	SceneOverrideData data;
+	data.sceneName = targetSceneName;
+	data.profiles = std::move(copied);
+	sceneOverrides_[targetSceneKey] = std::move(data);
+
+	if (targetSceneKey == activeSceneKey_) {
+		applyActiveProfileMapLocked(transitionDurationMs);
+	}
+	return true;
+}
+
+void MixerEngine::saveCurrentAsPreset(const std::string &presetName)
+{
+	if (presetName.empty()) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	syncLiveChannelsToActiveMapLocked();
+	presets_[presetName] = activeProfileMapLocked();
+}
+
+bool MixerEngine::applyPreset(const std::string &presetName, uint32_t transitionDurationMs)
+{
+	if (presetName.empty()) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	auto it = presets_.find(presetName);
+	if (it == presets_.end()) {
+		return false;
+	}
+	activeProfileMapLocked() = it->second;
+	applyActiveProfileMapLocked(transitionDurationMs);
+	return true;
+}
+
+bool MixerEngine::deletePreset(const std::string &presetName)
+{
+	if (presetName.empty()) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(mutex_);
+	return presets_.erase(presetName) > 0;
+}
+
+std::vector<MixerPreset> MixerEngine::exportPresets() const
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	std::vector<MixerPreset> out;
+	out.reserve(presets_.size());
+	for (const auto &[name, profMap] : presets_) {
+		if (name.empty()) {
+			continue;
+		}
+		MixerPreset preset;
+		preset.name = name;
+		preset.profiles = serializeProfileMapLocked(profMap);
+		out.push_back(std::move(preset));
+	}
+	std::sort(out.begin(), out.end(), [](const MixerPreset &a, const MixerPreset &b) { return a.name < b.name; });
+	return out;
+}
+
+void MixerEngine::importPresets(const std::vector<MixerPreset> &presets)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	presets_.clear();
+	for (const auto &entry : presets) {
+		if (entry.name.empty()) {
+			continue;
+		}
+		ProfileMap profMap;
+		for (const auto &prof : entry.profiles) {
+			if (!prof.exeKey.empty()) {
+				profMap[prof.exeKey] = prof;
+			}
+		}
+		presets_[entry.name] = std::move(profMap);
+	}
+}
+
 std::vector<SavedAppProfile> MixerEngine::exportProfiles() const
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -445,6 +697,9 @@ std::vector<SavedAppProfile> MixerEngine::exportProfiles() const
 			prof.lastDisplayName = snap.displayName;
 			prof.gainDb = snap.gainDb;
 			prof.muted = snap.muted;
+			if (snap.active) {
+				prof.solo = snap.solo;
+			}
 			prof.pinned = snap.pinned;
 		}
 	}
@@ -485,6 +740,9 @@ std::vector<SceneAudioProfile> MixerEngine::exportSceneOverrides() const
 				prof.lastDisplayName = snap.displayName;
 				prof.gainDb = snap.gainDb;
 				prof.muted = snap.muted;
+				if (snap.active) {
+					prof.solo = snap.solo;
+				}
 				prof.pinned = snap.pinned;
 			}
 		}
@@ -583,24 +841,33 @@ void MixerEngine::mixBlock(float *outL, float *outR, size_t frames)
 		}
 	}
 
+	bool anyAudioMixed = false;
 	const float masterGain = dbToLinear(cfg.masterGainDb);
 	for (auto &ch : mixScratch_) {
 		if (ch->active()) {
-			ch->mixInto(outL, outR, frames, anySolo, masterGain, sampleRate_);
+			if (ch->mixInto(outL, outR, frames, anySolo, masterGain, sampleRate_)) {
+				anyAudioMixed = true;
+			}
 		}
 	}
 
 	float masterPeak = 0.0f;
-	if (cfg.softLimiterEnabled) {
-		for (size_t i = 0; i < frames; ++i) {
-			outL[i] = softLimitSample(outL[i]);
-			outR[i] = softLimitSample(outR[i]);
-			masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+	if (anyAudioMixed) {
+		if (cfg.softLimiterEnabled) {
+			for (size_t i = 0; i < frames; ++i) {
+				outL[i] = softLimitSample(outL[i]);
+				outR[i] = softLimitSample(outR[i]);
+				masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+			}
+		} else {
+			for (size_t i = 0; i < frames; ++i) {
+				masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+			}
 		}
-	} else {
-		for (size_t i = 0; i < frames; ++i) {
-			masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
-		}
+	}
+
+	if (!anyAudioMixed && smoothMasterDb_ <= kMinDb) {
+		return;
 	}
 
 	const float blockSec = static_cast<float>(frames) / static_cast<float>(sampleRate_);

@@ -104,14 +104,13 @@ void testRingBuffer()
 void testProcessTreeDeduplication()
 {
 	std::vector<ProcessNode> nodes = {
-		{100, 4, "explorer.exe"},
-		{200, 100, "chrome.exe"},       // Chrome browser main (has window)
-		{201, 200, "chrome.exe"},       // Chrome AudioService child (plays audio)
-		{202, 200, "chrome.exe"},       // Chrome renderer child
-		{300, 100, "discord.exe"},      // Discord main (has window)
-		{301, 300, "discord.exe"},      // Discord voice engine
-		{400, 100, "obs64.exe"},        // OBS itself (must be excluded)
-		{401, 400, "obs-browser.exe"},  // OBS child browser source (must be excluded!)
+		{100, 4, "explorer.exe"},      {200, 100, "chrome.exe"}, // Chrome browser main (has window)
+		{201, 200, "chrome.exe"},                                // Chrome AudioService child (plays audio)
+		{202, 200, "chrome.exe"},                                // Chrome renderer child
+		{300, 100, "discord.exe"},                               // Discord main (has window)
+		{301, 300, "discord.exe"},                               // Discord voice engine
+		{400, 100, "obs64.exe"},                                 // OBS itself (must be excluded)
+		{401, 400, "obs-browser.exe"},                           // OBS child browser source (must be excluded!)
 		{500, 100, "game.exe"},
 	};
 
@@ -127,10 +126,33 @@ void testProcessTreeDeduplication()
 	EXPECT(dedup[2] == 500);
 
 	// Display window lookup walks up from Chrome AudioService (201) to Chrome main window (200)
-	const uint32_t displayPid = findDisplayWindowPid(201, nodes, [](uint32_t pid) {
-		return pid == 200 || pid == 300;
-	});
+	const uint32_t displayPid =
+		findDisplayWindowPid(201, nodes, [](uint32_t pid) { return pid == 200 || pid == 300; });
 	EXPECT(displayPid == 200);
+
+	// Steam / launcher case: steam.exe (600) spawns deadlock.exe (601) and steamwebhelper.exe (602 -> 603).
+	// Even when steam.exe and explorer.exe both have audio sessions, steam.exe and explorer.exe must yield
+	// to deadlock.exe and steamwebhelper.exe so the game is captured independently without double audio.
+	std::vector<ProcessNode> launcherNodes = {
+		{100, 4, "explorer.exe"},         {600, 100, "steam.exe"},          {601, 600, "deadlock.exe"},
+		{602, 600, "steamwebhelper.exe"}, {603, 602, "steamwebhelper.exe"}, {700, 100, "custom_launcher.exe"},
+		{701, 700, "indie_game.exe"},     {800, 100, "rpg_game.exe"},       {801, 800, "embedded_browser.exe"},
+	};
+	const std::vector<uint32_t> launcherCandidates = {100, 600, 601, 602, 603, 700, 701, 800, 801};
+	const std::unordered_set<uint32_t> activePids = {600, 601, 602, 701, 800, 801}; // 700 is inactive
+	const std::vector<uint32_t> launcherDedup =
+		deduplicateProcessTrees(launcherNodes, launcherCandidates, 0, activePids, {});
+
+	// Expected survivors:
+	// - 601 (deadlock.exe) — steam.exe yields
+	// - 602 (steamwebhelper.exe root) — steam.exe yields, 603 deduplicated into 602
+	// - 701 (indie_game.exe) — inactive unknown launcher 700 yields to active child 701
+	// - 800 (rpg_game.exe) — active game keeps its embedded helper 801 inside its tree
+	EXPECT(launcherDedup.size() == 4);
+	EXPECT(launcherDedup[0] == 601);
+	EXPECT(launcherDedup[1] == 602);
+	EXPECT(launcherDedup[2] == 701);
+	EXPECT(launcherDedup[3] == 800);
 }
 
 void testMixerEngineMixingAndControls()
@@ -281,16 +303,19 @@ void testPerSceneOverridesAndSharedScenes()
 	EXPECT_NEAR(gameCh->gainDb(), -3.0f, 1e-3f);
 	EXPECT_NEAR(musicCh->gainDb(), -12.0f, 1e-3f);
 
-	// Modify levels only on Scene C: mute game, boost music to 0 dB
+	// Modify levels only on Scene C: mute game, solo music at 0 dB
 	engine.setChannelMuted(gameCh->channelId(), true);
 	engine.setChannelGainDb(musicCh->channelId(), 0.0f);
+	engine.setChannelSolo(musicCh->channelId(), true);
 	EXPECT(gameCh->muted());
+	EXPECT(musicCh->solo());
 	EXPECT_NEAR(musicCh->gainDb(), 0.0f, 1e-3f);
 
-	// Switch back to Scene A (shared): shared levels are untouched!
+	// Switch back to Scene A (shared): shared levels and solo state are untouched!
 	engine.setActiveScene("scene-a-uuid", "Игра");
 	EXPECT(!engine.isActiveSceneOverrideEnabled());
 	EXPECT(!gameCh->muted());
+	EXPECT(!musicCh->solo());
 	EXPECT_NEAR(gameCh->gainDb(), -3.0f, 1e-3f);
 	EXPECT_NEAR(musicCh->gainDb(), -12.0f, 1e-3f);
 
@@ -301,13 +326,14 @@ void testPerSceneOverridesAndSharedScenes()
 	engine.setActiveScene("scene-a-uuid", "Игра");
 	EXPECT_NEAR(gameCh->gainDb(), -6.0f, 1e-3f);
 
-	// Switch back to Scene C: its separate settings are restored!
+	// Switch back to Scene C: its separate settings (including Solo!) are restored!
 	engine.setActiveScene("scene-c-uuid", "Пауза");
 	EXPECT(engine.isActiveSceneOverrideEnabled());
 	EXPECT(gameCh->muted());
+	EXPECT(musicCh->solo());
 	EXPECT_NEAR(musicCh->gainDb(), 0.0f, 1e-3f);
 
-	// Persistence roundtrip (shared + scene overrides)
+	// Persistence roundtrip (shared + scene overrides, including Solo at 0 dB unmuted/unpinned)
 	const auto sharedExport = engine.exportProfiles();
 	const auto overridesExport = engine.exportSceneOverrides();
 	EXPECT(overridesExport.size() == 1);
@@ -323,18 +349,21 @@ void testPerSceneOverridesAndSharedScenes()
 	restored.setActiveScene("scene-a-uuid", "Игра");
 	EXPECT(!restored.isActiveSceneOverrideEnabled());
 	EXPECT(!rGame->muted());
+	EXPECT(!rMusic->solo());
 	EXPECT_NEAR(rGame->gainDb(), -6.0f, 1e-3f);
 	EXPECT_NEAR(rMusic->gainDb(), -12.0f, 1e-3f);
 
 	restored.setActiveScene("scene-c-uuid", "Пауза");
 	EXPECT(restored.isActiveSceneOverrideEnabled());
 	EXPECT(rGame->muted());
+	EXPECT(rMusic->solo());
 	EXPECT_NEAR(rMusic->gainDb(), 0.0f, 1e-3f);
 
-	// Disabling override on Scene C reverts it to shared settings
+	// Disabling override on Scene C reverts it to shared settings (including clearing Solo)
 	EXPECT(restored.setActiveSceneOverrideEnabled(false));
 	EXPECT(!restored.isActiveSceneOverrideEnabled());
 	EXPECT(!rGame->muted());
+	EXPECT(!rMusic->solo());
 	EXPECT_NEAR(rGame->gainDb(), -6.0f, 1e-3f);
 	EXPECT_NEAR(rMusic->gainDb(), -12.0f, 1e-3f);
 }
@@ -407,6 +436,130 @@ void testSmoothSceneTransitionFade()
 	EXPECT_NEAR(mixL[kBlock - 1], 0.5f, 1e-4f);
 }
 
+void testIgnoredApps()
+{
+	MixerEngine engine(48000);
+
+	ProcessMetadata gameMeta;
+	gameMeta.pid = 1001;
+	gameMeta.exeName = "Game.exe";
+	gameMeta.exeKey = "game.exe";
+	gameMeta.windowTitle = "Game";
+
+	ProcessMetadata helperMeta;
+	helperMeta.pid = 2002;
+	helperMeta.exeName = "Helper.exe";
+	helperMeta.exeKey = "helper.exe";
+	helperMeta.windowTitle = "Background Helper";
+
+	auto gameCh = engine.upsertProcessChannel(gameMeta);
+	auto helperCh = engine.upsertProcessChannel(helperMeta);
+	EXPECT(gameCh != nullptr && helperCh != nullptr);
+	EXPECT(engine.getSnapshots().size() == 2);
+
+	// Ignore Helper -> removed immediately from snapshots and blocked from re-appearing
+	engine.ignoreApp("helper.exe", "Background Helper");
+	EXPECT(engine.isAppIgnored("helper.exe"));
+	EXPECT(!engine.isAppIgnored("game.exe"));
+	EXPECT(engine.getSnapshots().size() == 1);
+	EXPECT(engine.getSnapshots()[0].exeKey == "game.exe");
+	EXPECT(engine.upsertProcessChannel(helperMeta) == nullptr);
+
+	// Export / import persistence roundtrip
+	const auto exportedIgnored = engine.listIgnoredApps();
+	EXPECT(exportedIgnored.size() == 1);
+	EXPECT(exportedIgnored[0].exeKey == "helper.exe");
+	EXPECT(exportedIgnored[0].displayName == "Background Helper");
+
+	MixerEngine restored(48000);
+	restored.importIgnoredApps(exportedIgnored);
+	EXPECT(restored.isAppIgnored("helper.exe"));
+	EXPECT(restored.upsertProcessChannel(helperMeta) == nullptr);
+
+	// Un-ignore -> app can be re-added and captured again
+	restored.unignoreApp("helper.exe");
+	EXPECT(!restored.isAppIgnored("helper.exe"));
+	auto restoredHelper = restored.upsertProcessChannel(helperMeta);
+	EXPECT(restoredHelper != nullptr);
+	EXPECT(restored.getSnapshots().size() == 1);
+
+	// clearIgnoredApps clears all entries
+	restored.ignoreApp("helper.exe", "Background Helper");
+	restored.ignoreApp("game.exe", "Game");
+	EXPECT(restored.listIgnoredApps().size() == 2);
+	restored.clearIgnoredApps();
+	EXPECT(restored.listIgnoredApps().empty());
+}
+
+void testCopySceneProfilesAndPresets()
+{
+	MixerEngine engine(48000);
+
+	ProcessMetadata gameMeta;
+	gameMeta.pid = 1001;
+	gameMeta.exeName = "Game.exe";
+	gameMeta.exeKey = "game.exe";
+	gameMeta.windowTitle = "Game";
+
+	ProcessMetadata musicMeta;
+	musicMeta.pid = 2002;
+	musicMeta.exeName = "Spotify.exe";
+	musicMeta.exeKey = "spotify.exe";
+	musicMeta.windowTitle = "Spotify";
+
+	auto gameCh = engine.upsertProcessChannel(gameMeta);
+	auto musicCh = engine.upsertProcessChannel(musicMeta);
+
+	// Shared profile: Game -4 dB, Spotify -15 dB
+	engine.setActiveScene("scene-a", "Gaming");
+	engine.setChannelGainDb(gameCh->channelId(), -4.0f);
+	engine.setChannelGainDb(musicCh->channelId(), -15.0f);
+
+	// Separate Scene B: Game muted, Spotify 0 dB + Solo
+	engine.setActiveScene("scene-b", "BRB");
+	engine.setActiveSceneOverrideEnabled(true);
+	engine.setChannelMuted(gameCh->channelId(), true);
+	engine.setChannelGainDb(musicCh->channelId(), 0.0f);
+	engine.setChannelSolo(musicCh->channelId(), true);
+
+	// Duplicate Scene B's audio settings into Scene C
+	EXPECT(engine.copyProfileToScene("scene-b", "scene-c", "Ending"));
+	engine.setActiveScene("scene-c", "Ending");
+	EXPECT(engine.isActiveSceneOverrideEnabled());
+	EXPECT(gameCh->muted());
+	EXPECT(musicCh->solo());
+	EXPECT_NEAR(musicCh->gainDb(), 0.0f, 1e-3f);
+
+	// Copy Shared profile into active Scene C -> stays Separate, gets Shared values
+	EXPECT(engine.copyProfileToScene("", "scene-c", "Ending"));
+	EXPECT(engine.isActiveSceneOverrideEnabled());
+	EXPECT(!gameCh->muted());
+	EXPECT(!musicCh->solo());
+	EXPECT_NEAR(gameCh->gainDb(), -4.0f, 1e-3f);
+	EXPECT_NEAR(musicCh->gainDb(), -15.0f, 1e-3f);
+
+	// Named quick presets: save BRB scene mix as "MusicOnly"
+	engine.setActiveScene("scene-b", "BRB");
+	engine.saveCurrentAsPreset("MusicOnly");
+	const auto exportedPresets = engine.exportPresets();
+	EXPECT(exportedPresets.size() == 1);
+	EXPECT(exportedPresets[0].name == "MusicOnly");
+
+	// Import presets into a fresh engine and apply onto Scene A
+	MixerEngine restored(48000);
+	restored.importPresets(exportedPresets);
+	auto rGame = restored.upsertProcessChannel(gameMeta);
+	auto rMusic = restored.upsertProcessChannel(musicMeta);
+	restored.setActiveScene("scene-a", "Gaming");
+	EXPECT(restored.applyPreset("MusicOnly"));
+	EXPECT(rGame->muted());
+	EXPECT(rMusic->solo());
+	EXPECT_NEAR(rMusic->gainDb(), 0.0f, 1e-3f);
+
+	EXPECT(restored.deletePreset("MusicOnly"));
+	EXPECT(restored.exportPresets().empty());
+}
+
 } // namespace
 
 int main()
@@ -418,6 +571,8 @@ int main()
 	testWhitelistMode();
 	testPerSceneOverridesAndSharedScenes();
 	testSmoothSceneTransitionFade();
+	testIgnoredApps();
+	testCopySceneProfilesAndPresets();
 
 	if (gFailures == 0) {
 		std::cout << "All Desktop App Audio Mixer core tests PASSED.\n";

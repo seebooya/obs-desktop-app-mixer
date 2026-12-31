@@ -185,12 +185,8 @@ void ProcessCapture::threadMain()
 	ComPtr<ActivateHandler> handler = Make<ActivateHandler>(activatedEvent.handle);
 	ComPtr<IActivateAudioInterfaceAsyncOperation> asyncOp;
 
-	HRESULT hr = ActivateAudioInterfaceAsync(
-		VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-		__uuidof(IAudioClient),
-		&activateParams,
-		handler.Get(),
-		&asyncOp);
+	HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+						 &activateParams, handler.Get(), &asyncOp);
 
 	if (FAILED(hr)) {
 		obs_log(LOG_WARNING, "ProcessCapture(%u): ActivateAudioInterfaceAsync failed (0x%08lx)", pid_, hr);
@@ -267,7 +263,7 @@ void ProcessCapture::threadMain()
 	bool processExited = false;
 
 	while (running_.load(std::memory_order_acquire)) {
-		const DWORD waitRes = WaitForMultipleObjects(handleCount, waitHandles.data(), FALSE, 250);
+		const DWORD waitRes = WaitForMultipleObjects(handleCount, waitHandles.data(), FALSE, 2500);
 		if (waitRes == WAIT_OBJECT_0) {
 			break;
 		}

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -26,10 +27,10 @@ struct IconRgba {
 
 struct ProcessMetadata {
 	uint32_t pid = 0;
-	std::string exeName;      // e.g. "Discord.exe"
-	std::string exeKey;       // lowercase key, e.g. "discord.exe"
-	std::string windowTitle;  // e.g. "Discord — #general"
-	std::string exeFullPath;  // full path for icon extraction
+	std::string exeName;     // e.g. "Discord.exe"
+	std::string exeKey;      // lowercase key, e.g. "discord.exe"
+	std::string windowTitle; // e.g. "Discord — #general"
+	std::string exeFullPath; // full path for icon extraction
 	IconRgba icon;
 };
 
@@ -48,7 +49,7 @@ struct ChannelSnapshot {
 	float preFaderPeakDb = kMinDb;
 	float postFaderPeakDb = kMinDb;
 	float peakHoldDb = kMinDb;
-	IconRgba icon;
+	std::shared_ptr<const IconRgba> icon;
 };
 
 class AppChannel {
@@ -65,10 +66,7 @@ public:
 	void updateMetadata(const ProcessMetadata &meta);
 
 	float gainDb() const noexcept { return gainDb_.load(std::memory_order_acquire); }
-	void setGainDb(float db) noexcept
-	{
-		gainDb_.store(std::clamp(db, kMinDb, kMaxDb), std::memory_order_release);
-	}
+	void setGainDb(float db) noexcept { gainDb_.store(std::clamp(db, kMinDb, kMaxDb), std::memory_order_release); }
 
 	bool muted() const noexcept { return muted_.load(std::memory_order_acquire); }
 	void setMuted(bool m) noexcept { muted_.store(m, std::memory_order_release); }
@@ -100,8 +98,8 @@ public:
 
 	size_t pushAudioSilence(size_t frames) noexcept { return ringBuffer_.pushSilence(frames); }
 
-	// Consumer-only: called from the mixer thread
-	void mixInto(float *mixL, float *mixR, size_t frames, bool anySoloActive, float masterGainLinear,
+	// Consumer-only: called from the mixer thread. Returns true if non-silent audio was added to mix.
+	bool mixInto(float *mixL, float *mixR, size_t frames, bool anySoloActive, float masterGainLinear,
 		     uint32_t sampleRate);
 
 	// Consumer-only: resets audio buffer & decay state
@@ -117,7 +115,7 @@ private:
 	std::string exeName_;
 	std::string windowTitle_;
 	std::string exeFullPath_;
-	IconRgba icon_;
+	std::shared_ptr<const IconRgba> icon_;
 
 	std::atomic<uint32_t> pid_{0};
 	std::atomic<float> gainDb_{0.0f};

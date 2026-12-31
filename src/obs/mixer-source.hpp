@@ -28,6 +28,7 @@ public:
 
 	uint64_t instanceId() const noexcept { return instanceId_; }
 	std::string sourceName() const;
+	obs_source_t *getSourceRef() const;
 	bool isAlive() const noexcept { return alive_.load(std::memory_order_acquire); }
 
 	void start();
@@ -51,6 +52,13 @@ public:
 	void removeOfflineChannel(const std::string &channelId);
 	void resetAllLevels();
 
+	// Ignored (hidden/excluded) apps controls
+	void ignoreApp(const std::string &exeKey, const std::string &displayName = {});
+	void unignoreApp(const std::string &exeKey);
+	void clearIgnoredApps();
+	bool isAppIgnored(const std::string &exeKey) const { return engine_.isAppIgnored(exeKey); }
+	std::vector<IgnoredAppEntry> listIgnoredApps() const { return engine_.listIgnoredApps(); }
+
 	// Per-scene audio profile override controls
 	void setActiveScene(const std::string &sceneKey, const std::string &sceneName,
 			    uint32_t transitionDurationMs = 0);
@@ -60,6 +68,14 @@ public:
 	void setActiveSceneOverrideEnabled(bool enabled, uint32_t transitionDurationMs = 0);
 	void removeSceneOverride(const std::string &sceneKey, uint32_t transitionDurationMs = 0);
 	std::vector<SceneAudioProfile> listSceneOverrides() const { return engine_.exportSceneOverrides(); }
+
+	// Scene profile duplication & named quick presets
+	bool copyProfileToScene(const std::string &sourceSceneKey, const std::string &targetSceneKey,
+				const std::string &targetSceneName, uint32_t transitionDurationMs = 0);
+	void saveCurrentAsPreset(const std::string &presetName);
+	bool applyPreset(const std::string &presetName, uint32_t transitionDurationMs = 0);
+	bool deletePreset(const std::string &presetName);
+	std::vector<MixerPreset> listPresets() const { return engine_.exportPresets(); }
 
 	void addManualWindowPid(uint32_t pid);
 	void triggerRescan();

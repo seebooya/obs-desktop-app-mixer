@@ -11,6 +11,8 @@
 #include <QPointer>
 #include <QSettings>
 
+#include <algorithm>
+#include <atomic>
 #include <string>
 
 OBS_DECLARE_MODULE()
@@ -20,6 +22,7 @@ namespace {
 lookup_t *gModuleLookup = nullptr;
 std::string gObsSystemLocale = "en-US";
 std::string gLanguageOverride = "auto";
+std::atomic<int> gSceneFadeOverrideMs{-1};
 
 void reloadLocaleLookup()
 {
@@ -27,8 +30,8 @@ void reloadLocaleLookup()
 		text_lookup_destroy(gModuleLookup);
 		gModuleLookup = nullptr;
 	}
-	const std::string effective =
-		(gLanguageOverride == "ru-RU" || gLanguageOverride == "en-US") ? gLanguageOverride : gObsSystemLocale;
+	const std::string effective = (gLanguageOverride == "ru-RU" || gLanguageOverride == "en-US") ? gLanguageOverride
+												     : gObsSystemLocale;
 	gModuleLookup = obs_module_load_locale(obs_current_module(), "en-US", effective.c_str());
 }
 
@@ -95,6 +98,29 @@ void setLanguageOverride(const std::string &langCode)
 	reloadLocaleLookup();
 }
 
+int getSceneFadeDurationOverrideMs()
+{
+	return gSceneFadeOverrideMs.load(std::memory_order_acquire);
+}
+
+void setSceneFadeDurationOverrideMs(int durationMs)
+{
+	const int normalized = (durationMs < 0) ? -1 : std::clamp(durationMs, 0, 10000);
+	gSceneFadeOverrideMs.store(normalized, std::memory_order_release);
+	QSettings uiSettings("obs-desktop-app-mixer", "DockUI");
+	uiSettings.setValue("sceneFadeMs", normalized);
+}
+
+uint32_t resolveSceneFadeDurationMs()
+{
+	const int overrideMs = gSceneFadeOverrideMs.load(std::memory_order_acquire);
+	if (overrideMs >= 0) {
+		return static_cast<uint32_t>(overrideMs);
+	}
+	const int dur = obs_frontend_get_transition_duration();
+	return (dur > 0) ? static_cast<uint32_t>(dur) : 0;
+}
+
 } // namespace obs_app_mixer
 
 namespace {
@@ -118,13 +144,7 @@ void syncActiveSceneToControllers(bool allowFade)
 		return;
 	}
 
-	uint32_t fadeMs = 0;
-	if (allowFade) {
-		const int dur = obs_frontend_get_transition_duration();
-		if (dur > 0) {
-			fadeMs = static_cast<uint32_t>(dur);
-		}
-	}
+	const uint32_t fadeMs = allowFade ? obs_app_mixer::resolveSceneFadeDurationMs() : 0;
 
 	const auto controllers = obs_app_mixer::SourceRegistry::instance().listControllers();
 	for (const auto &ctrl : controllers) {
@@ -151,8 +171,48 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		}
 		break;
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		syncActiveSceneToControllers(false);
+		if (gDockWidget) {
+			QMetaObject::invokeMethod(
+				gDockWidget,
+				[]() {
+					if (gDockWidget) {
+						gDockWidget->resetKnownScenes();
+						gDockWidget->refreshSourceList();
+						gDockWidget->maybePromptFirstRunSetup();
+					}
+				},
+				Qt::QueuedConnection);
+		}
+		break;
 	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
+		syncActiveSceneToControllers(false);
+		if (gDockWidget) {
+			QMetaObject::invokeMethod(
+				gDockWidget,
+				[]() {
+					if (gDockWidget) {
+						gDockWidget->onSceneListChanged();
+						gDockWidget->refreshSourceList();
+					}
+				},
+				Qt::QueuedConnection);
+		}
+		break;
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		syncActiveSceneToControllers(false);
+		if (gDockWidget) {
+			QMetaObject::invokeMethod(
+				gDockWidget,
+				[]() {
+					if (gDockWidget) {
+						gDockWidget->resetKnownScenes();
+						gDockWidget->refreshSourceList();
+					}
+				},
+				Qt::QueuedConnection);
+		}
+		break;
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
 		syncActiveSceneToControllers(false);
 		if (gDockWidget) {
@@ -183,6 +243,13 @@ MODULE_EXPORT const char *obs_module_description(void)
 
 bool obs_module_load(void)
 {
+	{
+		QSettings uiSettings("obs-desktop-app-mixer", "DockUI");
+		const int savedFade = uiSettings.value("sceneFadeMs", -1).toInt();
+		gSceneFadeOverrideMs.store((savedFade < 0) ? -1 : std::clamp(savedFade, 0, 10000),
+					   std::memory_order_release);
+	}
+
 	obs_app_mixer::registerMixerSource();
 
 	gDockWidget = new obs_app_mixer::ui::MixerDockWidget();

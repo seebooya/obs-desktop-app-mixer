@@ -19,12 +19,23 @@ struct SavedAppProfile {
 	std::string lastDisplayName;
 	float gainDb = 0.0f;
 	bool muted = false;
+	bool solo = false;
 	bool pinned = false;
 };
 
 struct SceneAudioProfile {
 	std::string sceneKey;
 	std::string sceneName;
+	std::vector<SavedAppProfile> profiles;
+};
+
+struct IgnoredAppEntry {
+	std::string exeKey;
+	std::string displayName;
+};
+
+struct MixerPreset {
+	std::string name;
 	std::vector<SavedAppProfile> profiles;
 };
 
@@ -64,6 +75,14 @@ public:
 	void removeOfflineChannel(const std::string &channelId);
 	void resetAllLevels();
 
+	// Ignored (hidden/excluded) apps list: completely excluded from capture & mix until restored
+	void ignoreApp(const std::string &exeKey, const std::string &displayName = {});
+	void unignoreApp(const std::string &exeKey);
+	void clearIgnoredApps();
+	bool isAppIgnored(const std::string &exeKey) const;
+	std::vector<IgnoredAppEntry> listIgnoredApps() const;
+	void importIgnoredApps(const std::vector<IgnoredAppEntry> &entries);
+
 	// Per-scene audio profile override support (non-overridden scenes share the default profile)
 	void setActiveScene(const std::string &sceneKey, const std::string &sceneName,
 			    uint32_t transitionDurationMs = 0);
@@ -72,6 +91,17 @@ public:
 	bool isActiveSceneOverrideEnabled() const;
 	bool setActiveSceneOverrideEnabled(bool enabled, uint32_t transitionDurationMs = 0);
 	bool removeSceneOverride(const std::string &sceneKey, uint32_t transitionDurationMs = 0);
+
+	// Copy / duplicate audio profiles between scenes (empty sourceSceneKey = shared profile)
+	bool copyProfileToScene(const std::string &sourceSceneKey, const std::string &targetSceneKey,
+				const std::string &targetSceneName, uint32_t transitionDurationMs = 0);
+
+	// Named quick mix presets
+	void saveCurrentAsPreset(const std::string &presetName);
+	bool applyPreset(const std::string &presetName, uint32_t transitionDurationMs = 0);
+	bool deletePreset(const std::string &presetName);
+	std::vector<MixerPreset> exportPresets() const;
+	void importPresets(const std::vector<MixerPreset> &presets);
 
 	// Persistence support: shared default profiles + per-scene overrides
 	std::vector<SavedAppProfile> exportProfiles() const;
@@ -113,6 +143,8 @@ private:
 	std::vector<std::shared_ptr<AppChannel>> channels_;
 	ProfileMap sharedProfiles_;
 	std::unordered_map<std::string, SceneOverrideData> sceneOverrides_;
+	std::unordered_map<std::string, ProfileMap> presets_;
+	std::unordered_map<std::string, std::string> ignoredApps_; // exeKey -> last displayName
 	std::string activeSceneKey_;
 	std::string activeSceneName_;
 

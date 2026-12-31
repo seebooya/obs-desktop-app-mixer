@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace obs_app_mixer::ui {
 
@@ -31,6 +32,9 @@ public:
 	~MixerDockWidget() override;
 
 	void refreshSourceList();
+	void maybePromptFirstRunSetup();
+	void resetKnownScenes();
+	void onSceneListChanged();
 
 protected:
 	void showEvent(QShowEvent *event) override;
@@ -50,6 +54,9 @@ private slots:
 
 private:
 	std::shared_ptr<MixerSourceController> currentController() const;
+	obs_source_t *acquireOrCreateMixerSource() const;
+	void addMixerSourceToCurrentScene();
+	void addMixerSourceToAllScenes();
 	void setVerticalLayout(bool vertical);
 	void applyListLayoutOrientation();
 	void applyThemeStyles();
@@ -65,7 +72,11 @@ private:
 	uint64_t selectedInstanceId_ = 0;
 	bool showOnlyAudible_ = false;
 	bool verticalLayout_ = false;
+	bool autoAddToNewScenes_ = false;
 	bool applyingTheme_ = false;
+	bool firstRunPromptChecked_ = false;
+	bool knownScenesInitialized_ = false;
+	std::unordered_set<std::string> knownSceneKeys_;
 	int tickCounter_ = 0;
 	QString lastMasterDbText_;
 	int lastMasterDbMode_ = -1;

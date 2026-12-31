@@ -58,7 +58,8 @@ public:
 
 		const size_t secondPart = toWrite - firstPart;
 		if (secondPart > 0) {
-			std::memcpy(&buffer_[0], samples + firstPart * kChannels, secondPart * kChannels * sizeof(float));
+			std::memcpy(&buffer_[0], samples + firstPart * kChannels,
+				    secondPart * kChannels * sizeof(float));
 		}
 
 		writePos_.store(w + toWrite, std::memory_order_release);

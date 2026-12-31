@@ -68,8 +68,9 @@ $quickReadme = @"
   1. Закройте OBS Studio.
   2. Распакуйте весь архив в любую папку.
   3. Запустите install-plugin.bat и подтвердите права Администратора.
-  4. Откройте OBS Studio -> Док-панели -> Микшер окон (Рабочий стол).
-  5. Нажмите «+ Добавить источник в текущую сцену».
+  4. Откройте OBS Studio. В док-панели «Источники» нажмите «+» и выберите
+     «Рабочий стол (Микшер окон)» (обязательно! без него звук окон не попадёт в стрим).
+  5. Откройте Док-панели -> Микшер окон (Рабочий стол).
 
 УДАЛЕНИЕ:
   Закройте OBS Studio и запустите uninstall-plugin.bat.
@@ -78,8 +79,9 @@ QUICK INSTALL (ENGLISH):
   1. Close OBS Studio.
   2. Extract the entire archive to any folder.
   3. Run install-plugin.bat (confirm Administrator prompt).
-  4. Open OBS Studio -> Docks -> Desktop App Audio Mixer.
-  5. Click "+ Add Source to Current Scene".
+  4. Open OBS Studio. In the "Sources" dock, click "+" and select
+     "Desktop Audio (App Mixer)" (required! otherwise window audio won't reach your stream).
+  5. Open Docks -> Desktop App Audio Mixer.
 ========================================================================
 "@
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

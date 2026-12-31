@@ -16,19 +16,78 @@ struct ProcessNode {
 	std::string exeNameLower;
 };
 
+// Returns true if the executable is an OS shell or game launcher that commonly spawns
+// unrelated child applications/games (e.g. steam.exe -> deadlock.exe, explorer.exe -> chrome.exe).
+// Such containers must yield to their child applications so WASAPI Process Loopback captures
+// the game independently instead of swallowing it under the launcher process tree.
+inline bool isLauncherOrShellExe(const std::string &exeNameLower)
+{
+	static const std::unordered_set<std::string> kLaunchers = {
+		// Windows shells / hosts / terminals
+		"explorer.exe",
+		"cmd.exe",
+		"powershell.exe",
+		"pwsh.exe",
+		"windowsterminal.exe",
+		"conhost.exe",
+		"svchost.exe",
+		"services.exe",
+		"runtimebroker.exe",
+		"sihost.exe",
+		"taskhostw.exe",
+		// Game launchers
+		"steam.exe",
+		"epicgameslauncher.exe",
+		"battle.net.exe",
+		"eadesktop.exe",
+		"eabackgroundservice.exe",
+		"origin.exe",
+		"upc.exe",
+		"ubisoftconnect.exe",
+		"galaxyclient.exe",
+		"riotclientservices.exe",
+		"riotclientux.exe",
+		"riotclientcrashhandler.exe",
+		"launcher.exe",
+		"playnite.desktopapp.exe",
+		"playnite.fullscreenapp.exe",
+		"xboxpcapp.exe",
+		"gamingservices.exe",
+		"wgc.exe",
+		"lgc.exe",
+		"gamecenter.exe",
+		"bsglauncher.exe",
+		"hyp.exe",
+		"itch.exe",
+		"heroic.exe",
+		"prismlauncher.exe",
+		"multimc.exe",
+		"curseforge.exe",
+		"overwolf.exe",
+	};
+	return kLaunchers.find(exeNameLower) != kLaunchers.end();
+}
+
 // Given a snapshot of system processes and a list of candidate PIDs that have audio sessions,
 // returns the deduplicated set of PIDs to capture with PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE.
-// If PID A is an ancestor of PID B, and both are candidates, only A is returned so B is not captured twice.
-inline std::vector<uint32_t> deduplicateProcessTrees(
-	const std::vector<ProcessNode> &allProcesses,
-	const std::vector<uint32_t> &candidatePids,
-	uint32_t excludePid = 0)
+// - Same-exe parent/child pairs (e.g. chrome.exe -> chrome.exe) deduplicate to the parent so audio is not doubled.
+// - Different-exe launcher/shell parents (e.g. steam.exe -> deadlock.exe, explorer.exe -> game.exe),
+//   inactive parents of active children, or parents of manually added children yield to their child processes
+//   so games launched through Steam/Epic/etc. appear independently without duplicated audio.
+inline std::vector<uint32_t> deduplicateProcessTrees(const std::vector<ProcessNode> &allProcesses,
+						     const std::vector<uint32_t> &candidatePids,
+						     uint32_t excludePid = 0,
+						     const std::unordered_set<uint32_t> &activeOrManualPids = {},
+						     const std::unordered_set<uint32_t> &manualPids = {})
 {
 	std::unordered_map<uint32_t, uint32_t> parentMap;
+	std::unordered_map<uint32_t, std::string> exeMap;
 	parentMap.reserve(allProcesses.size());
+	exeMap.reserve(allProcesses.size());
 	for (const auto &node : allProcesses) {
 		if (node.pid != 0) {
 			parentMap[node.pid] = node.parentPid;
+			exeMap[node.pid] = node.exeNameLower;
 		}
 	}
 
@@ -64,8 +123,18 @@ inline std::vector<uint32_t> deduplicateProcessTrees(
 		return false;
 	};
 
-	std::vector<uint32_t> result;
-	result.reserve(candidateSet.size());
+	auto exeOf = [&](uint32_t pid) -> const std::string & {
+		static const std::string kEmpty;
+		auto it = exeMap.find(pid);
+		return (it != exeMap.end()) ? it->second : kEmpty;
+	};
+
+	// First pass: resolve parent/child conflicts among candidates.
+	// - `subsumedChildren`: children covered by an ancestor that stays (e.g. chrome.exe -> chrome.exe).
+	// - `yieldedParents`: launcher/shell/inactive ancestors that step aside for a different-exe child
+	//   so the child (e.g. deadlock.exe under steam.exe) can be captured cleanly without double audio.
+	std::unordered_set<uint32_t> subsumedChildren;
+	std::unordered_set<uint32_t> yieldedParents;
 
 	for (uint32_t pid : candidatePids) {
 		if (pid == 0 || pid == excludePid || candidateSet.find(pid) == candidateSet.end()) {
@@ -75,8 +144,10 @@ inline std::vector<uint32_t> deduplicateProcessTrees(
 			continue;
 		}
 
-		// Check if any strict ancestor of pid is already in candidateSet
-		bool hasCandidateAncestor = false;
+		const std::string &childExe = exeOf(pid);
+		const bool childIsActive = activeOrManualPids.find(pid) != activeOrManualPids.end();
+		const bool childIsManual = manualPids.find(pid) != manualPids.end();
+
 		uint32_t current = pid;
 		std::unordered_set<uint32_t> visited;
 		visited.insert(pid);
@@ -90,16 +161,41 @@ inline std::vector<uint32_t> deduplicateProcessTrees(
 				break;
 			}
 			if (candidateSet.find(parent) != candidateSet.end() && !isDescendantOf(parent, excludePid)) {
-				hasCandidateAncestor = true;
-				break;
+				const std::string &parentExe = exeOf(parent);
+				const bool sameExe = !childExe.empty() && childExe == parentExe;
+				const bool parentIsActive = activeOrManualPids.find(parent) != activeOrManualPids.end();
+
+				const bool parentShouldYield = !sameExe &&
+							       (isLauncherOrShellExe(parentExe) || childIsManual ||
+								(childIsActive && !parentIsActive));
+
+				if (parentShouldYield) {
+					yieldedParents.insert(parent);
+				} else {
+					subsumedChildren.insert(pid);
+					break;
+				}
 			}
 			current = parent;
 		}
+	}
 
-		if (!hasCandidateAncestor) {
-			if (std::find(result.begin(), result.end(), pid) == result.end()) {
-				result.push_back(pid);
-			}
+	std::vector<uint32_t> result;
+	result.reserve(candidateSet.size());
+
+	for (uint32_t pid : candidatePids) {
+		if (pid == 0 || pid == excludePid || candidateSet.find(pid) == candidateSet.end()) {
+			continue;
+		}
+		if (isDescendantOf(pid, excludePid)) {
+			continue;
+		}
+		if (subsumedChildren.find(pid) != subsumedChildren.end() ||
+		    yieldedParents.find(pid) != yieldedParents.end()) {
+			continue;
+		}
+		if (std::find(result.begin(), result.end(), pid) == result.end()) {
+			result.push_back(pid);
 		}
 	}
 
@@ -108,10 +204,8 @@ inline std::vector<uint32_t> deduplicateProcessTrees(
 
 // Walks upward through parent processes with the same exeNameLower to find a PID that owns a visible UI window.
 // Useful for multi-process apps (Chrome, Edge, Discord, Electron) where an AudioService child plays audio.
-inline uint32_t findDisplayWindowPid(
-	uint32_t audioPid,
-	const std::vector<ProcessNode> &allProcesses,
-	const std::function<bool(uint32_t)> &hasVisibleWindow)
+inline uint32_t findDisplayWindowPid(uint32_t audioPid, const std::vector<ProcessNode> &allProcesses,
+				     const std::function<bool(uint32_t)> &hasVisibleWindow)
 {
 	if (audioPid == 0) {
 		return 0;

@@ -14,14 +14,14 @@ std::string wideToUtf8(const std::wstring &wide)
 	if (wide.empty()) {
 		return {};
 	}
-	const int needed = WideCharToMultiByte(
-		CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+	const int needed = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
+					       nullptr, nullptr);
 	if (needed <= 0) {
 		return {};
 	}
 	std::string result(static_cast<size_t>(needed), '\0');
-	WideCharToMultiByte(
-		CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), result.data(), needed, nullptr, nullptr);
+	WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), result.data(), needed, nullptr,
+			    nullptr);
 	return result;
 }
 
@@ -41,9 +41,8 @@ std::wstring utf8ToWide(const std::string &utf8)
 
 std::string toLowerAscii(std::string s)
 {
-	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-		return static_cast<char>(std::tolower(c));
-	});
+	std::transform(s.begin(), s.end(), s.begin(),
+		       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 	return s;
 }
 
@@ -112,11 +111,11 @@ bool isAppWindow(HWND hwnd)
 	if (!IsWindowVisible(hwnd)) {
 		return false;
 	}
-	if (GetWindow(hwnd, GW_OWNER) != nullptr) {
-		return false;
-	}
 	const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
 	if (exStyle & WS_EX_TOOLWINDOW) {
+		return false;
+	}
+	if (GetWindow(hwnd, GW_OWNER) != nullptr && !(exStyle & WS_EX_APPWINDOW)) {
 		return false;
 	}
 	if (GetWindowTextLengthW(hwnd) <= 0) {
@@ -331,11 +330,8 @@ IconRgba extractIconRgba(HWND hwnd, const std::string &exeFullPath)
 	return rgba;
 }
 
-ProcessMetadata buildProcessMetadata(
-	uint32_t audioPid,
-	const std::vector<ProcessNode> &procTree,
-	const std::unordered_map<uint32_t, WindowEntry> &windowsByPid,
-	bool includeIcon)
+ProcessMetadata buildProcessMetadata(uint32_t audioPid, const std::vector<ProcessNode> &procTree,
+				     const std::unordered_map<uint32_t, WindowEntry> &windowsByPid, bool includeIcon)
 {
 	ProcessMetadata meta;
 	meta.pid = audioPid;

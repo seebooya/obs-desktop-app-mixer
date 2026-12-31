@@ -14,11 +14,14 @@
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QIcon>
+#include <QInputDialog>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QPalette>
 #include <QPoint>
 #include <QPointer>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShowEvent>
@@ -26,6 +29,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_set>
 
 namespace obs_app_mixer::ui {
@@ -77,8 +81,98 @@ bool getCurrentSceneInfo(std::string &outKey, std::string &outName)
 
 uint32_t queryObsTransitionDurationMs()
 {
-	const int dur = obs_frontend_get_transition_duration();
-	return (dur > 0) ? static_cast<uint32_t>(dur) : 0;
+	return resolveSceneFadeDurationMs();
+}
+
+bool sceneItemHasMixerSourceCb(obs_scene_t *, obs_sceneitem_t *item, void *param)
+{
+	auto *found = static_cast<bool *>(param);
+	if (!item || !found || *found) {
+		return false;
+	}
+	obs_source_t *src = obs_sceneitem_get_source(item);
+	if (src) {
+		const char *id = obs_source_get_id(src);
+		if (id && std::strcmp(id, kMixerSourceId) == 0) {
+			*found = true;
+			return false;
+		}
+		if (obs_sceneitem_is_group(item)) {
+			obs_sceneitem_group_enum_items(item, sceneItemHasMixerSourceCb, found);
+			if (*found) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool sceneContainsMixerSource(obs_scene_t *scene)
+{
+	if (!scene) {
+		return false;
+	}
+	bool found = false;
+	obs_scene_enum_items(scene, sceneItemHasMixerSourceCb, &found);
+	return found;
+}
+
+bool currentSceneContainsMixerSource(bool &outHasCurrentScene)
+{
+	obs_source_t *sceneSrc = obs_frontend_get_current_scene();
+	if (!sceneSrc) {
+		outHasCurrentScene = false;
+		return false;
+	}
+	outHasCurrentScene = true;
+	const bool present = sceneContainsMixerSource(obs_scene_from_source(sceneSrc));
+	obs_source_release(sceneSrc);
+	return present;
+}
+
+int countScenesMissingMixerSource(int &outTotalScenes)
+{
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+	outTotalScenes = static_cast<int>(scenes.sources.num);
+	int missing = 0;
+	for (size_t i = 0; i < scenes.sources.num; ++i) {
+		obs_source_t *sceneSrc = scenes.sources.array[i];
+		obs_scene_t *scene = sceneSrc ? obs_scene_from_source(sceneSrc) : nullptr;
+		if (scene && !sceneContainsMixerSource(scene)) {
+			++missing;
+		}
+	}
+	obs_frontend_source_list_free(&scenes);
+	return missing;
+}
+
+struct SceneListEntry {
+	std::string key;
+	std::string name;
+};
+
+std::vector<SceneListEntry> listObsScenes()
+{
+	std::vector<SceneListEntry> out;
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+	out.reserve(scenes.sources.num);
+	for (size_t i = 0; i < scenes.sources.num; ++i) {
+		obs_source_t *sceneSrc = scenes.sources.array[i];
+		if (!sceneSrc) {
+			continue;
+		}
+		const char *uuid = obs_source_get_uuid(sceneSrc);
+		const char *name = obs_source_get_name(sceneSrc);
+		std::string sName = name ? std::string(name) : std::string();
+		std::string sKey = (uuid && uuid[0] != '\0') ? std::string(uuid) : sName;
+		if (!sKey.empty()) {
+			out.push_back(SceneListEntry{std::move(sKey), std::move(sName)});
+		}
+	}
+	obs_frontend_source_list_free(&scenes);
+	return out;
 }
 
 } // namespace
@@ -89,6 +183,7 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 
 	QSettings uiSettings("obs-desktop-app-mixer", "DockUI");
 	verticalLayout_ = uiSettings.value("verticalLayout", false).toBool();
+	autoAddToNewScenes_ = uiSettings.value("autoAddToNewScenes", false).toBool();
 
 	auto *root = new QVBoxLayout(this);
 	root->setContentsMargins(8, 8, 8, 7);
@@ -225,6 +320,8 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	scrollArea_->setWidget(listContainer_);
 	root->addWidget(scrollArea_, 1);
 
+	connect(searchEdit_, &QLineEdit::textChanged, this, [this]() { onRefreshTick(); });
+
 	applyListLayoutOrientation();
 
 	// 6. Footer divider + status count + Master VU meter + live Master peak dB readout
@@ -274,7 +371,7 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	});
 
 	refreshTimer_ = new QTimer(this);
-	refreshTimer_->setInterval(33); // ~30 FPS smooth VU metering
+	refreshTimer_->setInterval(42); // ~24 FPS active VU metering (drops to 4 FPS when silent)
 	connect(refreshTimer_, &QTimer::timeout, this, &MixerDockWidget::onRefreshTick);
 
 	refreshSourceList();
@@ -692,7 +789,7 @@ void MixerDockWidget::refreshSourceList()
 	noSourceBanner_->setVisible(!hasSource);
 	sourceSelector_->setVisible(sourceSelector_->count() > 1);
 	addWindowBtn_->setEnabled(hasSource);
-	settingsBtn_->setEnabled(hasSource);
+	settingsBtn_->setEnabled(true);
 
 	if (!hasSource) {
 		clearChannelWidgets();
@@ -721,23 +818,184 @@ void MixerDockWidget::onSourceSelectionChanged(int index)
 	onRefreshTick();
 }
 
-void MixerDockWidget::onAddSourceToSceneClicked()
+obs_source_t *MixerDockWidget::acquireOrCreateMixerSource() const
+{
+	if (auto ctrl = currentController()) {
+		if (obs_source_t *existing = ctrl->getSourceRef()) {
+			return existing;
+		}
+	}
+	return obs_source_create(kMixerSourceId, obs_module_text("Source.DefaultInstanceName"), nullptr, nullptr);
+}
+
+void MixerDockWidget::addMixerSourceToCurrentScene()
 {
 	obs_source_t *sceneSrc = obs_frontend_get_current_scene();
 	if (!sceneSrc) {
 		return;
 	}
 	obs_scene_t *scene = obs_scene_from_source(sceneSrc);
-	if (scene) {
-		obs_source_t *newSrc = obs_source_create(kMixerSourceId, obs_module_text("Source.DefaultInstanceName"),
-							 nullptr, nullptr);
-		if (newSrc) {
-			obs_scene_add(scene, newSrc);
-			obs_source_release(newSrc);
+	if (scene && !sceneContainsMixerSource(scene)) {
+		obs_source_t *src = acquireOrCreateMixerSource();
+		if (src) {
+			obs_scene_add(scene, src);
+			obs_source_release(src);
 		}
 	}
 	obs_source_release(sceneSrc);
 	refreshSourceList();
+}
+
+void MixerDockWidget::addMixerSourceToAllScenes()
+{
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+
+	obs_source_t *sharedSrc = nullptr;
+	for (size_t i = 0; i < scenes.sources.num; ++i) {
+		obs_source_t *sceneSrc = scenes.sources.array[i];
+		obs_scene_t *scene = sceneSrc ? obs_scene_from_source(sceneSrc) : nullptr;
+		if (!scene || sceneContainsMixerSource(scene)) {
+			continue;
+		}
+		if (!sharedSrc) {
+			sharedSrc = acquireOrCreateMixerSource();
+			if (!sharedSrc) {
+				break;
+			}
+		}
+		obs_scene_add(scene, sharedSrc);
+	}
+
+	if (sharedSrc) {
+		obs_source_release(sharedSrc);
+	}
+	obs_frontend_source_list_free(&scenes);
+	refreshSourceList();
+}
+
+void MixerDockWidget::maybePromptFirstRunSetup()
+{
+	if (firstRunPromptChecked_) {
+		return;
+	}
+	firstRunPromptChecked_ = true;
+
+	QSettings uiSettings("obs-desktop-app-mixer", "DockUI");
+	if (uiSettings.value("firstRunSetupDone", false).toBool()) {
+		return;
+	}
+
+	// If a mixer source already exists (e.g. upgrading from v1.0.0/v1.0.1), mark setup done silently.
+	if (!SourceRegistry::instance().listControllers().empty()) {
+		uiSettings.setValue("firstRunSetupDone", true);
+		return;
+	}
+
+	QPointer<MixerDockWidget> guard(this);
+	QTimer::singleShot(400, this, [guard]() {
+		if (!guard) {
+			return;
+		}
+		QSettings settings("obs-desktop-app-mixer", "DockUI");
+		if (settings.value("firstRunSetupDone", false).toBool()) {
+			return;
+		}
+		if (!SourceRegistry::instance().listControllers().empty()) {
+			settings.setValue("firstRunSetupDone", true);
+			return;
+		}
+
+		int totalScenes = 0;
+		const int missingScenes = countScenesMissingMixerSource(totalScenes);
+		if (totalScenes <= 0 || missingScenes <= 0) {
+			settings.setValue("firstRunSetupDone", true);
+			return;
+		}
+
+		settings.setValue("firstRunSetupDone", true);
+
+		auto *parentWin = static_cast<QWidget *>(obs_frontend_get_main_window());
+		QMessageBox box(parentWin ? parentWin : guard.data());
+		box.setIcon(QMessageBox::Question);
+		box.setWindowTitle(QString::fromUtf8(obs_module_text("FirstRun.Title")));
+		box.setText(QString::fromUtf8(obs_module_text("FirstRun.Message")));
+		QPushButton *acceptBtn = box.addButton(QString::fromUtf8(obs_module_text("FirstRun.AcceptBtn")),
+						       QMessageBox::AcceptRole);
+		box.addButton(QString::fromUtf8(obs_module_text("FirstRun.DeclineBtn")), QMessageBox::RejectRole);
+		box.setDefaultButton(acceptBtn);
+		box.exec();
+
+		if (box.clickedButton() == acceptBtn && guard) {
+			guard->addMixerSourceToAllScenes();
+			if (hasUnmutedGlobalDesktopAudio()) {
+				muteGlobalDesktopAudio();
+			}
+			guard->checkDefaultDesktopAudioWarning();
+		}
+	});
+}
+
+void MixerDockWidget::onAddSourceToSceneClicked()
+{
+	addMixerSourceToCurrentScene();
+}
+
+void MixerDockWidget::resetKnownScenes()
+{
+	knownSceneKeys_.clear();
+	for (const auto &entry : listObsScenes()) {
+		knownSceneKeys_.insert(entry.key);
+	}
+	knownScenesInitialized_ = true;
+}
+
+void MixerDockWidget::onSceneListChanged()
+{
+	struct obs_frontend_source_list scenes = {};
+	obs_frontend_get_scenes(&scenes);
+
+	std::unordered_set<std::string> currentKeys;
+	currentKeys.reserve(scenes.sources.num);
+
+	auto ctrl = currentController();
+	obs_source_t *sharedSrc = nullptr;
+
+	for (size_t i = 0; i < scenes.sources.num; ++i) {
+		obs_source_t *sceneSrc = scenes.sources.array[i];
+		if (!sceneSrc) {
+			continue;
+		}
+		const char *uuid = obs_source_get_uuid(sceneSrc);
+		const char *name = obs_source_get_name(sceneSrc);
+		const std::string sKey = (uuid && uuid[0] != '\0') ? std::string(uuid)
+								   : (name ? std::string(name) : std::string());
+		if (sKey.empty()) {
+			continue;
+		}
+		currentKeys.insert(sKey);
+
+		if (autoAddToNewScenes_ && knownScenesInitialized_ && ctrl &&
+		    knownSceneKeys_.find(sKey) == knownSceneKeys_.end()) {
+			obs_scene_t *scene = obs_scene_from_source(sceneSrc);
+			if (scene && !sceneContainsMixerSource(scene)) {
+				if (!sharedSrc) {
+					sharedSrc = ctrl->getSourceRef();
+				}
+				if (sharedSrc) {
+					obs_scene_add(scene, sharedSrc);
+				}
+			}
+		}
+	}
+
+	if (sharedSrc) {
+		obs_source_release(sharedSrc);
+	}
+	obs_frontend_source_list_free(&scenes);
+
+	knownSceneKeys_ = std::move(currentKeys);
+	knownScenesInitialized_ = true;
 }
 
 void MixerDockWidget::onMuteDesktopAudioClicked()
@@ -780,8 +1038,12 @@ void MixerDockWidget::onShowAddWindowMenu()
 						     QString::fromStdString(w.exeName));
 			QAction *act = menu.addAction(label);
 			const uint32_t targetPid = w.pid;
-			connect(act, &QAction::triggered, this, [this, targetPid]() {
+			const std::string targetExeKey = QString::fromStdString(w.exeName).toLower().toStdString();
+			connect(act, &QAction::triggered, this, [this, targetPid, targetExeKey]() {
 				if (auto c = currentController()) {
+					if (!targetExeKey.empty() && c->isAppIgnored(targetExeKey)) {
+						c->unignoreApp(targetExeKey);
+					}
 					c->addManualWindowPid(targetPid);
 				}
 			});
@@ -794,108 +1056,345 @@ void MixerDockWidget::onShowAddWindowMenu()
 void MixerDockWidget::onShowSettingsMenu()
 {
 	auto ctrl = currentController();
-	if (!ctrl) {
-		return;
-	}
-
-	const MixerConfig cfg = ctrl->config();
-	const win::DeviceScope currentScope = ctrl->deviceScope();
-
 	QMenu menu(this);
 
-	QAction *autoInc = menu.addAction(QString::fromUtf8(obs_module_text("Menu.AutoIncludeNewApps")));
-	autoInc->setCheckable(true);
-	autoInc->setChecked(cfg.autoIncludeNewApps);
-	connect(autoInc, &QAction::triggered, this, [this](bool checked) {
-		if (auto c = currentController()) {
-			c->setAutoIncludeNewApps(checked);
-		}
-	});
-
-	QAction *limiter = menu.addAction(QString::fromUtf8(obs_module_text("Menu.SoftLimiter")));
-	limiter->setCheckable(true);
-	limiter->setChecked(cfg.softLimiterEnabled);
-	connect(limiter, &QAction::triggered, this, [this](bool checked) {
-		if (auto c = currentController()) {
-			c->setSoftLimiterEnabled(checked);
-		}
-	});
-
-	QAction *onlyAudible = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ShowOnlyAudible")));
-	onlyAudible->setCheckable(true);
-	onlyAudible->setChecked(showOnlyAudible_);
-	connect(onlyAudible, &QAction::triggered, this, [this](bool checked) {
-		showOnlyAudible_ = checked;
-		onRefreshTick();
-	});
-
-	QAction *verticalAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.VerticalLayout")));
-	verticalAct->setCheckable(true);
-	verticalAct->setChecked(verticalLayout_);
-	connect(verticalAct, &QAction::triggered, this, [this](bool checked) { setVerticalLayout(checked); });
-
-	std::string curSceneKey;
-	std::string curSceneName;
-	if (getCurrentSceneInfo(curSceneKey, curSceneName)) {
-		ctrl->setActiveScene(curSceneKey, curSceneName);
-	} else {
-		curSceneKey = ctrl->activeSceneKey();
-		curSceneName = ctrl->activeSceneName();
-	}
-
-	menu.addSeparator();
-
-	if (!curSceneKey.empty()) {
-		const QString sceneDisplay = QString::fromStdString(!curSceneName.empty() ? curSceneName : curSceneKey);
-		QAction *sceneSepAct = menu.addAction(
-			QString::fromUtf8(obs_module_text("Menu.SceneSeparateCurrent")).arg(sceneDisplay));
-		sceneSepAct->setCheckable(true);
-		sceneSepAct->setChecked(ctrl->isActiveSceneOverrideEnabled());
-		connect(sceneSepAct, &QAction::triggered, this,
-			[this](bool checked) { onSceneOverrideToggled(checked); });
-	}
-
-	const auto sceneOverrides = ctrl->listSceneOverrides();
-	if (!sceneOverrides.empty()) {
-		QMenu *overridesMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Menu.SceneOverridesList"))
-							    .arg(static_cast<int>(sceneOverrides.size())));
-		for (const auto &entry : sceneOverrides) {
-			const QString label =
-				QString::fromUtf8(obs_module_text("Menu.SceneOverrideRemoveItem"))
-					.arg(QString::fromStdString(!entry.sceneName.empty() ? entry.sceneName
-											     : entry.sceneKey));
-			QAction *rmAct = overridesMenu->addAction(label);
-			const std::string targetKey = entry.sceneKey;
-			connect(rmAct, &QAction::triggered, this, [this, targetKey]() {
-				if (auto c = currentController()) {
-					c->removeSceneOverride(targetKey, queryObsTransitionDurationMs());
-					updateSceneProfileBar();
-					onRefreshTick();
-				}
-			});
+	// Scene source setup actions (always accessible from settings menu)
+	bool hasCurrentScene = false;
+	const bool inCurrentScene = currentSceneContainsMixerSource(hasCurrentScene);
+	if (hasCurrentScene) {
+		if (inCurrentScene) {
+			QAction *inCurAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.InCurrentScene")));
+			inCurAct->setEnabled(false);
+		} else {
+			QAction *addCurAct =
+				menu.addAction(QString::fromUtf8(obs_module_text("Menu.AddToCurrentScene")));
+			connect(addCurAct, &QAction::triggered, this, [this]() { addMixerSourceToCurrentScene(); });
 		}
 	}
 
-	menu.addSeparator();
+	int totalScenes = 0;
+	const int missingScenes = countScenesMissingMixerSource(totalScenes);
+	if (totalScenes > 1 || (!hasCurrentScene && totalScenes > 0)) {
+		if (missingScenes > 0) {
+			QAction *addAllAct = menu.addAction(
+				QString::fromUtf8(obs_module_text("Menu.AddToAllScenes")).arg(missingScenes));
+			connect(addAllAct, &QAction::triggered, this, [this]() { addMixerSourceToAllScenes(); });
+		} else {
+			QAction *inAllAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.InAllScenes")));
+			inAllAct->setEnabled(false);
+		}
+	}
 
-	QMenu *scopeMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Prop.DeviceScope")));
-	auto *scopeGroup = new QActionGroup(scopeMenu);
-	scopeGroup->setExclusive(true);
+	QAction *autoAddNewAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.AutoAddNewScenes")));
+	autoAddNewAct->setCheckable(true);
+	autoAddNewAct->setChecked(autoAddToNewScenes_);
+	connect(autoAddNewAct, &QAction::triggered, this, [this](bool checked) {
+		autoAddToNewScenes_ = checked;
+		QSettings uiSettings("obs-desktop-app-mixer", "DockUI");
+		uiSettings.setValue("autoAddToNewScenes", autoAddToNewScenes_);
+		if (autoAddToNewScenes_) {
+			resetKnownScenes();
+		}
+	});
 
-	auto addScopeOption = [&](const char *locKey, win::DeviceScope scope) {
-		QAction *a = scopeMenu->addAction(QString::fromUtf8(obs_module_text(locKey)));
-		a->setCheckable(true);
-		a->setChecked(currentScope == scope);
-		scopeGroup->addAction(a);
-		connect(a, &QAction::triggered, this, [this, scope]() {
+	if (ctrl) {
+		const MixerConfig cfg = ctrl->config();
+		const win::DeviceScope currentScope = ctrl->deviceScope();
+
+		menu.addSeparator();
+
+		QAction *autoInc = menu.addAction(QString::fromUtf8(obs_module_text("Menu.AutoIncludeNewApps")));
+		autoInc->setCheckable(true);
+		autoInc->setChecked(cfg.autoIncludeNewApps);
+		connect(autoInc, &QAction::triggered, this, [this](bool checked) {
 			if (auto c = currentController()) {
-				c->setDeviceScope(scope);
+				c->setAutoIncludeNewApps(checked);
 			}
 		});
-	};
-	addScopeOption("Prop.DeviceScope.DefaultAndComm", win::DeviceScope::DefaultAndCommunications);
-	addScopeOption("Prop.DeviceScope.DefaultOnly", win::DeviceScope::DefaultOnly);
-	addScopeOption("Prop.DeviceScope.AllRender", win::DeviceScope::AllRenderDevices);
+
+		QAction *limiter = menu.addAction(QString::fromUtf8(obs_module_text("Menu.SoftLimiter")));
+		limiter->setCheckable(true);
+		limiter->setChecked(cfg.softLimiterEnabled);
+		connect(limiter, &QAction::triggered, this, [this](bool checked) {
+			if (auto c = currentController()) {
+				c->setSoftLimiterEnabled(checked);
+			}
+		});
+
+		QAction *onlyAudible = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ShowOnlyAudible")));
+		onlyAudible->setCheckable(true);
+		onlyAudible->setChecked(showOnlyAudible_);
+		connect(onlyAudible, &QAction::triggered, this, [this](bool checked) {
+			showOnlyAudible_ = checked;
+			onRefreshTick();
+		});
+
+		QAction *verticalAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.VerticalLayout")));
+		verticalAct->setCheckable(true);
+		verticalAct->setChecked(verticalLayout_);
+		connect(verticalAct, &QAction::triggered, this, [this](bool checked) { setVerticalLayout(checked); });
+
+		std::string curSceneKey;
+		std::string curSceneName;
+		if (getCurrentSceneInfo(curSceneKey, curSceneName)) {
+			ctrl->setActiveScene(curSceneKey, curSceneName);
+		} else {
+			curSceneKey = ctrl->activeSceneKey();
+			curSceneName = ctrl->activeSceneName();
+		}
+
+		menu.addSeparator();
+
+		if (!curSceneKey.empty()) {
+			const QString sceneDisplay =
+				QString::fromStdString(!curSceneName.empty() ? curSceneName : curSceneKey);
+			QAction *sceneSepAct = menu.addAction(
+				QString::fromUtf8(obs_module_text("Menu.SceneSeparateCurrent")).arg(sceneDisplay));
+			sceneSepAct->setCheckable(true);
+			sceneSepAct->setChecked(ctrl->isActiveSceneOverrideEnabled());
+			connect(sceneSepAct, &QAction::triggered, this,
+				[this](bool checked) { onSceneOverrideToggled(checked); });
+		}
+
+		const auto sceneOverrides = ctrl->listSceneOverrides();
+		if (!sceneOverrides.empty()) {
+			QMenu *overridesMenu =
+				menu.addMenu(QString::fromUtf8(obs_module_text("Menu.SceneOverridesList"))
+						     .arg(static_cast<int>(sceneOverrides.size())));
+			for (const auto &entry : sceneOverrides) {
+				const QString label =
+					QString::fromUtf8(obs_module_text("Menu.SceneOverrideRemoveItem"))
+						.arg(QString::fromStdString(!entry.sceneName.empty() ? entry.sceneName
+												     : entry.sceneKey));
+				QAction *rmAct = overridesMenu->addAction(label);
+				const std::string targetKey = entry.sceneKey;
+				connect(rmAct, &QAction::triggered, this, [this, targetKey]() {
+					if (auto c = currentController()) {
+						c->removeSceneOverride(targetKey, queryObsTransitionDurationMs());
+						updateSceneProfileBar();
+						onRefreshTick();
+					}
+				});
+			}
+		}
+
+		// Copy / duplicate scene audio profile submenu
+		if (!curSceneKey.empty()) {
+			const auto allScenes = listObsScenes();
+			const bool curIsSeparate = ctrl->isActiveSceneOverrideEnabled();
+
+			std::vector<SceneAudioProfile> otherOverrides;
+			for (const auto &ov : sceneOverrides) {
+				if (ov.sceneKey != curSceneKey) {
+					otherOverrides.push_back(ov);
+				}
+			}
+			std::vector<SceneListEntry> otherScenes;
+			for (const auto &sc : allScenes) {
+				if (sc.key != curSceneKey) {
+					otherScenes.push_back(sc);
+				}
+			}
+
+			if (curIsSeparate || !otherOverrides.empty() || !otherScenes.empty()) {
+				QMenu *copyMenu =
+					menu.addMenu(QString::fromUtf8(obs_module_text("Menu.CopySceneProfile")));
+
+				if (curIsSeparate || !otherOverrides.empty()) {
+					QMenu *copyFromMenu = copyMenu->addMenu(
+						QString::fromUtf8(obs_module_text("Menu.CopyIntoCurrentMenu")));
+					if (curIsSeparate) {
+						QAction *fromShared = copyFromMenu->addAction(
+							QString::fromUtf8(obs_module_text("Menu.CopyFromShared")));
+						connect(fromShared, &QAction::triggered, this,
+							[this, curSceneKey, curSceneName]() {
+								if (auto c = currentController()) {
+									c->copyProfileToScene(
+										"", curSceneKey, curSceneName,
+										queryObsTransitionDurationMs());
+									updateSceneProfileBar();
+									onRefreshTick();
+								}
+							});
+					}
+					for (const auto &ov : otherOverrides) {
+						const QString srcName = QString::fromStdString(
+							!ov.sceneName.empty() ? ov.sceneName : ov.sceneKey);
+						QAction *fromScene = copyFromMenu->addAction(
+							QString::fromUtf8(obs_module_text("Menu.CopyFromScene"))
+								.arg(srcName));
+						const std::string srcKey = ov.sceneKey;
+						connect(fromScene, &QAction::triggered, this,
+							[this, srcKey, curSceneKey, curSceneName]() {
+								if (auto c = currentController()) {
+									c->copyProfileToScene(
+										srcKey, curSceneKey, curSceneName,
+										queryObsTransitionDurationMs());
+									updateSceneProfileBar();
+									onRefreshTick();
+								}
+							});
+					}
+				}
+
+				if (!otherScenes.empty()) {
+					QMenu *dupToMenu = copyMenu->addMenu(
+						QString::fromUtf8(obs_module_text("Menu.DuplicateToMenu")));
+					for (const auto &sc : otherScenes) {
+						const QString dstName =
+							QString::fromStdString(!sc.name.empty() ? sc.name : sc.key);
+						QAction *toScene = dupToMenu->addAction(
+							QString::fromUtf8(obs_module_text("Menu.DuplicateToScene"))
+								.arg(dstName));
+						const std::string targetKey = sc.key;
+						const std::string targetName = sc.name;
+						connect(toScene, &QAction::triggered, this,
+							[this, curSceneKey, targetKey, targetName]() {
+								if (auto c = currentController()) {
+									c->copyProfileToScene(curSceneKey, targetKey,
+											      targetName, 0);
+									updateSceneProfileBar();
+								}
+							});
+					}
+				}
+			}
+		}
+
+		// Quick mix presets submenu
+		const auto presets = ctrl->listPresets();
+		const QString presetsTitle = presets.empty() ? QString::fromUtf8(obs_module_text("Menu.Presets"))
+							     : QString::fromUtf8(obs_module_text("Menu.PresetsList"))
+								       .arg(static_cast<int>(presets.size()));
+		QMenu *presetsMenu = menu.addMenu(presetsTitle);
+
+		QAction *savePresetAct =
+			presetsMenu->addAction(QString::fromUtf8(obs_module_text("Menu.PresetSaveCurrent")));
+		connect(savePresetAct, &QAction::triggered, this, [this]() {
+			auto *parentWin = static_cast<QWidget *>(obs_frontend_get_main_window());
+			bool ok = false;
+			const QString rawName =
+				QInputDialog::getText(parentWin ? parentWin : this,
+						      QString::fromUtf8(obs_module_text("Preset.SaveDialogTitle")),
+						      QString::fromUtf8(obs_module_text("Preset.SaveDialogPrompt")),
+						      QLineEdit::Normal, QString(), &ok);
+			const QString trimmed = rawName.trimmed();
+			if (ok && !trimmed.isEmpty()) {
+				if (auto c = currentController()) {
+					c->saveCurrentAsPreset(trimmed.toStdString());
+				}
+			}
+		});
+
+		if (!presets.empty()) {
+			presetsMenu->addSeparator();
+			for (const auto &preset : presets) {
+				const QString pName = QString::fromStdString(preset.name);
+				QAction *applyAct = presetsMenu->addAction(pName);
+				const std::string targetName = preset.name;
+				connect(applyAct, &QAction::triggered, this, [this, targetName]() {
+					if (auto c = currentController()) {
+						c->applyPreset(targetName, queryObsTransitionDurationMs());
+						onRefreshTick();
+					}
+				});
+			}
+
+			presetsMenu->addSeparator();
+			QMenu *delMenu =
+				presetsMenu->addMenu(QString::fromUtf8(obs_module_text("Menu.PresetDeleteMenu")));
+			for (const auto &preset : presets) {
+				const QString pName = QString::fromStdString(preset.name);
+				QAction *delAct = delMenu->addAction(pName);
+				const std::string targetName = preset.name;
+				connect(delAct, &QAction::triggered, this, [this, targetName]() {
+					if (auto c = currentController()) {
+						c->deletePreset(targetName);
+					}
+				});
+			}
+		}
+
+		// Scene transition fade duration submenu
+		QMenu *fadeMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Menu.SceneFade")));
+		auto *fadeGroup = new QActionGroup(fadeMenu);
+		fadeGroup->setExclusive(true);
+		const int curFadeMs = getSceneFadeDurationOverrideMs();
+
+		auto addFadeOption = [&](const char *locKey, int ms) {
+			QAction *a = fadeMenu->addAction(QString::fromUtf8(obs_module_text(locKey)));
+			a->setCheckable(true);
+			a->setChecked(curFadeMs == ms);
+			fadeGroup->addAction(a);
+			connect(a, &QAction::triggered, this, [ms]() { setSceneFadeDurationOverrideMs(ms); });
+		};
+		addFadeOption("Menu.SceneFade.Auto", -1);
+		addFadeOption("Menu.SceneFade.Off", 0);
+		addFadeOption("Menu.SceneFade.300ms", 300);
+		addFadeOption("Menu.SceneFade.600ms", 600);
+		addFadeOption("Menu.SceneFade.1000ms", 1000);
+
+		const auto ignoredApps = ctrl->listIgnoredApps();
+		const QString ignoredTitle = ignoredApps.empty()
+						     ? QString::fromUtf8(obs_module_text("Menu.IgnoredApps"))
+						     : QString::fromUtf8(obs_module_text("Menu.IgnoredAppsList"))
+							       .arg(static_cast<int>(ignoredApps.size()));
+		QMenu *ignoredMenu = menu.addMenu(ignoredTitle);
+		if (ignoredApps.empty()) {
+			QAction *noneAct =
+				ignoredMenu->addAction(QString::fromUtf8(obs_module_text("Menu.IgnoredAppsEmpty")));
+			noneAct->setEnabled(false);
+		} else {
+			for (const auto &entry : ignoredApps) {
+				const QString disp = QString::fromStdString(
+					!entry.displayName.empty() ? entry.displayName : entry.exeKey);
+				const QString label = QString::fromUtf8(obs_module_text("Menu.IgnoredAppRestoreItem"))
+							      .arg(disp.left(42), QString::fromStdString(entry.exeKey));
+				QAction *restoreAct = ignoredMenu->addAction(label);
+				const std::string targetExe = entry.exeKey;
+				connect(restoreAct, &QAction::triggered, this, [this, targetExe]() {
+					if (auto c = currentController()) {
+						c->unignoreApp(targetExe);
+						onRefreshTick();
+					}
+				});
+			}
+			if (ignoredApps.size() > 1) {
+				ignoredMenu->addSeparator();
+				QAction *restoreAllAct = ignoredMenu->addAction(
+					QString::fromUtf8(obs_module_text("Menu.IgnoredAppsRestoreAll")));
+				connect(restoreAllAct, &QAction::triggered, this, [this]() {
+					if (auto c = currentController()) {
+						c->clearIgnoredApps();
+						onRefreshTick();
+					}
+				});
+			}
+		}
+
+		menu.addSeparator();
+
+		QMenu *scopeMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Prop.DeviceScope")));
+		auto *scopeGroup = new QActionGroup(scopeMenu);
+		scopeGroup->setExclusive(true);
+
+		auto addScopeOption = [&](const char *locKey, win::DeviceScope scope) {
+			QAction *a = scopeMenu->addAction(QString::fromUtf8(obs_module_text(locKey)));
+			a->setCheckable(true);
+			a->setChecked(currentScope == scope);
+			scopeGroup->addAction(a);
+			connect(a, &QAction::triggered, this, [this, scope]() {
+				if (auto c = currentController()) {
+					c->setDeviceScope(scope);
+				}
+			});
+		};
+		addScopeOption("Prop.DeviceScope.DefaultAndComm", win::DeviceScope::DefaultAndCommunications);
+		addScopeOption("Prop.DeviceScope.DefaultOnly", win::DeviceScope::DefaultOnly);
+		addScopeOption("Prop.DeviceScope.AllRender", win::DeviceScope::AllRenderDevices);
+	} else {
+		menu.addSeparator();
+	}
 
 	QMenu *langMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Menu.Language")));
 	auto *langGroup = new QActionGroup(langMenu);
@@ -917,21 +1416,23 @@ void MixerDockWidget::onShowSettingsMenu()
 	addLangOption("Menu.Language.Ru", "ru-RU");
 	addLangOption("Menu.Language.En", "en-US");
 
-	menu.addSeparator();
+	if (ctrl) {
+		menu.addSeparator();
 
-	QAction *rescanAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.RescanWindows")));
-	connect(rescanAct, &QAction::triggered, this, [this]() {
-		if (auto c = currentController()) {
-			c->triggerRescan();
-		}
-	});
+		QAction *rescanAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.RescanWindows")));
+		connect(rescanAct, &QAction::triggered, this, [this]() {
+			if (auto c = currentController()) {
+				c->triggerRescan();
+			}
+		});
 
-	QAction *resetAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ResetAllLevels")));
-	connect(resetAct, &QAction::triggered, this, [this]() {
-		if (auto c = currentController()) {
-			c->resetAllLevels();
-		}
-	});
+		QAction *resetAct = menu.addAction(QString::fromUtf8(obs_module_text("Menu.ResetAllLevels")));
+		connect(resetAct, &QAction::triggered, this, [this]() {
+			if (auto c = currentController()) {
+				c->resetAllLevels();
+			}
+		});
+	}
 
 	menu.exec(settingsBtn_->mapToGlobal(QPoint(0, settingsBtn_->height())));
 }
@@ -944,7 +1445,7 @@ void MixerDockWidget::onRefreshTick()
 	}
 
 	// Periodically re-check global Desktop Audio mute state and current scene name (handles scene renames)
-	if (++tickCounter_ % 30 == 0) {
+	if (++tickCounter_ % 48 == 0) {
 		checkDefaultDesktopAudioWarning();
 		updateSceneProfileBar();
 	}
@@ -953,17 +1454,36 @@ void MixerDockWidget::onRefreshTick()
 	rebuildOrUpdateChannels(snapshots);
 
 	int activeCount = 0;
+	bool anyMeterActive = false;
 	for (const auto &s : snapshots) {
 		if (s.active) {
 			++activeCount;
+			if (s.postFaderPeakDb > kMinDb + 0.5f || s.peakHoldDb > kMinDb + 0.5f ||
+			    s.preFaderPeakDb > kMinDb + 0.5f) {
+				anyMeterActive = true;
+			}
 		}
 	}
 
-	statusCountLabel_->setText(QString::fromUtf8(obs_module_text("Dock.StatusActiveCount")).arg(activeCount));
+	const QString statusText = QString::fromUtf8(obs_module_text("Dock.StatusActiveCount")).arg(activeCount);
+	if (statusCountLabel_->text() != statusText) {
+		statusCountLabel_->setText(statusText);
+	}
 
 	const float masterDb = ctrl->masterPeakDb();
+	if (masterDb > kMinDb + 0.5f) {
+		anyMeterActive = true;
+	}
 	masterVuMeter_->setLevels(masterDb, masterDb, masterDb, false);
 	updateMasterDbReadout(masterDb, true);
+
+	// Adaptive refresh rate: smooth 24 FPS while audio meters move, low-power 4 FPS while silent
+	if (refreshTimer_) {
+		const int desiredInterval = anyMeterActive ? 42 : 250;
+		if (refreshTimer_->interval() != desiredInterval) {
+			refreshTimer_->setInterval(desiredInterval);
+		}
+	}
 }
 
 void MixerDockWidget::clearChannelWidgets()
@@ -1054,6 +1574,13 @@ void MixerDockWidget::rebuildOrUpdateChannels(const std::vector<ChannelSnapshot>
 					c->removeOfflineChannel(id.toStdString());
 				}
 			});
+			connect(card, &AppChannelWidget::ignoreAppRequested, this,
+				[this](const QString &exeKey, const QString &displayName) {
+					if (auto c = currentController()) {
+						c->ignoreApp(exeKey.toStdString(), displayName.toStdString());
+						onRefreshTick();
+					}
+				});
 
 			channelWidgets_.emplace(snap->channelId, card);
 			// Insert before the trailing stretch

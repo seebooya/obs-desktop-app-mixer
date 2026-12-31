@@ -13,7 +13,7 @@ AppChannel::AppChannel(std::string channelId, ProcessMetadata meta, float initia
 	  exeName_(std::move(meta.exeName)),
 	  windowTitle_(std::move(meta.windowTitle)),
 	  exeFullPath_(std::move(meta.exeFullPath)),
-	  icon_(std::move(meta.icon)),
+	  icon_(meta.icon.valid() ? std::make_shared<const IconRgba>(std::move(meta.icon)) : nullptr),
 	  pid_(meta.pid),
 	  gainDb_(std::clamp(initialGainDb, kMinDb, kMaxDb)),
 	  muted_(initialMuted),
@@ -35,8 +35,8 @@ void AppChannel::updateMetadata(const ProcessMetadata &meta)
 	if (!meta.exeFullPath.empty()) {
 		exeFullPath_ = meta.exeFullPath;
 	}
-	if (meta.icon.valid() && !icon_.valid()) {
-		icon_ = meta.icon;
+	if (meta.icon.valid() && (!icon_ || !icon_->valid())) {
+		icon_ = std::make_shared<const IconRgba>(meta.icon);
 	}
 }
 
@@ -55,11 +55,11 @@ void AppChannel::resetAudioState() noexcept
 	peakHoldDb_.store(kMinDb, std::memory_order_relaxed);
 }
 
-void AppChannel::mixInto(float *mixL, float *mixR, size_t frames, bool anySoloActive, float masterGainLinear,
+bool AppChannel::mixInto(float *mixL, float *mixR, size_t frames, bool anySoloActive, float masterGainLinear,
 			 uint32_t sampleRate)
 {
 	if (frames == 0 || sampleRate == 0) {
-		return;
+		return false;
 	}
 
 	const float blockDurationSec = static_cast<float>(frames) / static_cast<float>(sampleRate);
@@ -97,6 +97,13 @@ void AppChannel::mixInto(float *mixL, float *mixR, size_t frames, bool anySoloAc
 			// Buffer underrun (app stopped emitting audio packets): re-enable prefill once empty
 			prefillReady_ = false;
 		}
+	}
+
+	// Fast path for completely idle channel with settled meters
+	if (readFrames == 0 && fadeRemainingFrames_ == 0 && smoothPreDb_ <= kMinDb && smoothPostDb_ <= kMinDb &&
+	    holdDb_ <= kMinDb) {
+		currentGainLinear_ = targetGain;
+		return false;
 	}
 
 	float blockPrePeak = 0.0f;
@@ -200,6 +207,7 @@ void AppChannel::mixInto(float *mixL, float *mixR, size_t frames, bool anySoloAc
 	preFaderPeakDb_.store(smoothPreDb_, std::memory_order_relaxed);
 	postFaderPeakDb_.store(smoothPostDb_, std::memory_order_relaxed);
 	peakHoldDb_.store(holdDb_, std::memory_order_relaxed);
+	return blockPostPeak > 1e-7f;
 }
 
 ChannelSnapshot AppChannel::snapshot() const

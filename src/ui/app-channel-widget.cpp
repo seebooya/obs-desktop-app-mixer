@@ -11,6 +11,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -509,6 +510,8 @@ void FaderScaleWidget::paintEvent(QPaintEvent *)
 AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientation orientation, QWidget *parent)
 	: QFrame(parent),
 	  channelId_(initial.channelId),
+	  exeKey_(initial.exeKey),
+	  fullDisplayName_(initial.displayName),
 	  orientation_(orientation)
 {
 	setObjectName("AppChannelCard");
@@ -754,10 +757,64 @@ void AppChannelWidget::changeEvent(QEvent *event)
 	}
 }
 
-void AppChannelWidget::applyIcon(const IconRgba &icon)
+void AppChannelWidget::contextMenuEvent(QContextMenuEvent *event)
 {
-	if (icon.valid()) {
-		QImage img(icon.pixels.data(), icon.width, icon.height, icon.width * 4, QImage::Format_RGBA8888);
+	if (!event) {
+		return;
+	}
+
+	QMenu menu(this);
+
+	QAction *resetAct = menu.addAction(QString::fromUtf8(obs_module_text("Context.ResetGain")));
+	connect(resetAct, &QAction::triggered, this, [this]() {
+		const int unityPos = static_cast<int>(std::lround(dbToSliderNorm(0.0f) * kSliderMax));
+		volumeSlider_->setValue(unityPos);
+	});
+
+	menu.addSeparator();
+
+	QAction *muteAct = menu.addAction(QString::fromUtf8(obs_module_text("Context.Mute")));
+	muteAct->setCheckable(true);
+	muteAct->setChecked(isMuted_);
+	connect(muteAct, &QAction::triggered, this, [this](bool checked) { muteBtn_->setChecked(checked); });
+
+	QAction *soloAct = menu.addAction(QString::fromUtf8(obs_module_text("Context.Solo")));
+	soloAct->setCheckable(true);
+	soloAct->setChecked(isSolo_);
+	soloAct->setEnabled(isActive_);
+	connect(soloAct, &QAction::triggered, this, [this](bool checked) { soloBtn_->setChecked(checked); });
+
+	QAction *pinAct = menu.addAction(QString::fromUtf8(obs_module_text("Context.Pin")));
+	pinAct->setCheckable(true);
+	pinAct->setChecked(isPinned_);
+	connect(pinAct, &QAction::triggered, this, [this](bool checked) { pinBtn_->setChecked(checked); });
+
+	if (!exeKey_.empty()) {
+		menu.addSeparator();
+		const QString labelName =
+			QString::fromStdString(!fullDisplayName_.empty() ? fullDisplayName_ : exeKey_).left(40);
+		QAction *ignoreAct =
+			menu.addAction(QString::fromUtf8(obs_module_text("Context.IgnoreApp")).arg(labelName));
+		connect(ignoreAct, &QAction::triggered, this, [this]() {
+			emit ignoreAppRequested(QString::fromStdString(exeKey_),
+						QString::fromStdString(fullDisplayName_));
+		});
+	}
+
+	if (!isActive_) {
+		QAction *removeAct = menu.addAction(QString::fromUtf8(obs_module_text("Channel.RemoveOfflineTooltip")));
+		connect(removeAct, &QAction::triggered, this,
+			[this]() { emit removeOfflineRequested(QString::fromStdString(channelId_)); });
+	}
+
+	menu.exec(event->globalPos());
+	event->accept();
+}
+
+void AppChannelWidget::applyIcon(const std::shared_ptr<const IconRgba> &icon)
+{
+	if (icon && icon->valid()) {
+		QImage img(icon->pixels.data(), icon->width, icon->height, icon->width * 4, QImage::Format_RGBA8888);
 		iconBadge_->setIconPixmap(
 			QPixmap::fromImage(img.copy()).scaled(40, 40, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 		iconLoaded_ = true;
@@ -928,33 +985,50 @@ void AppChannelWidget::updateFromSnapshot(const ChannelSnapshot &snap)
 {
 	updatingUi_ = true;
 
-	const QString display = QString::fromStdString(snap.displayName);
-	const QString exe = QString::fromStdString(snap.exeName);
-	const QString exeText =
-		snap.active ? exe : QString("%1 • %2").arg(exe, QString::fromUtf8(obs_module_text("Channel.Offline")));
-
-	QString renderedTitle = display;
-	QString renderedExe = exeText;
-	if (orientation_ == Qt::Vertical) {
-		renderedTitle =
-			QFontMetrics(titleLabel_->font()).elidedText(display, Qt::ElideRight, kVerticalTextMaxWidth);
-		renderedExe =
-			QFontMetrics(exeLabel_->font()).elidedText(exeText, Qt::ElideRight, kVerticalTextMaxWidth);
+	if (!snap.exeKey.empty()) {
+		exeKey_ = snap.exeKey;
 	}
+	fullDisplayName_ = snap.displayName;
 
-	if (renderedTitle != lastTitleText_) {
-		titleLabel_->setText(renderedTitle);
-		lastTitleText_ = renderedTitle;
-	}
-	if (renderedExe != lastExeText_) {
-		exeLabel_->setText(renderedExe);
-		lastExeText_ = renderedExe;
-	}
+	// Only format QStrings, elided text, and tooltips when metadata actually changes
+	if (!textInitialized_ || snap.displayName != lastRawDisplayName_ || snap.exeName != lastRawExeName_ ||
+	    snap.active != lastTextActive_ || snap.pid != lastTextPid_) {
+		textInitialized_ = true;
+		lastRawDisplayName_ = snap.displayName;
+		lastRawExeName_ = snap.exeName;
+		lastTextActive_ = snap.active;
+		lastTextPid_ = snap.pid;
 
-	const QString tip = snap.active ? QString("%1\n%2 (PID: %3)").arg(display, exe).arg(snap.pid) : display;
-	if (titleLabel_->toolTip() != tip) {
-		titleLabel_->setToolTip(tip);
-		exeLabel_->setToolTip(tip);
+		const QString display = QString::fromStdString(snap.displayName);
+		const QString exe = QString::fromStdString(snap.exeName);
+		const QString exeText =
+			snap.active
+				? exe
+				: QString("%1 • %2").arg(exe, QString::fromUtf8(obs_module_text("Channel.Offline")));
+
+		QString renderedTitle = display;
+		QString renderedExe = exeText;
+		if (orientation_ == Qt::Vertical) {
+			renderedTitle = QFontMetrics(titleLabel_->font())
+						.elidedText(display, Qt::ElideRight, kVerticalTextMaxWidth);
+			renderedExe = QFontMetrics(exeLabel_->font())
+					      .elidedText(exeText, Qt::ElideRight, kVerticalTextMaxWidth);
+		}
+
+		if (renderedTitle != lastTitleText_) {
+			titleLabel_->setText(renderedTitle);
+			lastTitleText_ = renderedTitle;
+		}
+		if (renderedExe != lastExeText_) {
+			exeLabel_->setText(renderedExe);
+			lastExeText_ = renderedExe;
+		}
+
+		const QString tip = snap.active ? QString("%1\n%2 (PID: %3)").arg(display, exe).arg(snap.pid) : display;
+		if (titleLabel_->toolTip() != tip) {
+			titleLabel_->setToolTip(tip);
+			exeLabel_->setToolTip(tip);
+		}
 	}
 
 	isActive_ = snap.active;

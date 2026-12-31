@@ -56,9 +56,13 @@ void VuMeterWidget::applyOrientationGeometry()
 
 void VuMeterWidget::setLevels(float postPeakDb, float peakHoldDb, float prePeakDb, bool muted)
 {
-	const bool changed = std::fabs(postPeakDb_ - postPeakDb) > 0.15f ||
-			     std::fabs(peakHoldDb_ - peakHoldDb) > 0.15f || std::fabs(prePeakDb_ - prePeakDb) > 0.25f ||
-			     muted_ != muted;
+	const bool postSilent = (postPeakDb <= kMinDb + 0.2f && postPeakDb_ <= kMinDb + 0.2f);
+	const bool holdSilent = (peakHoldDb <= kMinDb + 0.2f && peakHoldDb_ <= kMinDb + 0.2f);
+	const bool preSilent = (prePeakDb <= kMinDb + 0.2f && prePeakDb_ <= kMinDb + 0.2f);
+
+	const bool changed = (!postSilent && std::fabs(postPeakDb_ - postPeakDb) > 0.35f) ||
+			     (!holdSilent && std::fabs(peakHoldDb_ - peakHoldDb) > 0.35f) ||
+			     (muted && !preSilent && std::fabs(prePeakDb_ - prePeakDb) > 0.45f) || muted_ != muted;
 	postPeakDb_ = postPeakDb;
 	peakHoldDb_ = peakHoldDb;
 	prePeakDb_ = prePeakDb;

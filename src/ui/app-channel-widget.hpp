@@ -4,6 +4,7 @@
 #include "ui/vu-meter-widget.hpp"
 
 #include <QColor>
+#include <QContextMenuEvent>
 #include <QEnterEvent>
 #include <QFrame>
 #include <QLabel>
@@ -13,6 +14,7 @@
 #include <QToolButton>
 #include <QWheelEvent>
 
+#include <memory>
 #include <string>
 
 namespace obs_app_mixer::ui {
@@ -97,18 +99,22 @@ signals:
 	void soloToggled(const QString &channelId, bool solo);
 	void pinToggled(const QString &channelId, bool pinned);
 	void removeOfflineRequested(const QString &channelId);
+	void ignoreAppRequested(const QString &exeKey, const QString &displayName);
 
 protected:
 	void enterEvent(QEnterEvent *event) override;
 	void leaveEvent(QEvent *event) override;
 	void changeEvent(QEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
 
 private:
 	void updateGainLabel(float db, bool muted);
-	void applyIcon(const IconRgba &icon);
+	void applyIcon(const std::shared_ptr<const IconRgba> &icon);
 	void applyVisualStyles(bool force = false);
 
 	std::string channelId_;
+	std::string exeKey_;
+	std::string fullDisplayName_;
 	Qt::Orientation orientation_ = Qt::Horizontal;
 	bool iconLoaded_ = false;
 	bool isActive_ = true;
@@ -120,9 +126,14 @@ private:
 	bool updatingUi_ = false;
 	bool applyingStyles_ = false;
 
-	// Cached style state to avoid redundant setStyleSheet work at 30 FPS
+	// Cached style & text state to avoid redundant setStyleSheet / QString / QFontMetrics work
 	int lastVisualHash_ = -1;
 	int lastDbStyleMode_ = -1;
+	bool textInitialized_ = false;
+	bool lastTextActive_ = false;
+	uint32_t lastTextPid_ = 0;
+	std::string lastRawDisplayName_;
+	std::string lastRawExeName_;
 	QString lastTitleText_;
 	QString lastExeText_;
 	QString lastDbText_;

@@ -29,9 +29,8 @@ void SourceRegistry::unregisterController(uint64_t instanceId)
 	bool removed = false;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		auto it = std::remove_if(controllers_.begin(), controllers_.end(), [&](const auto &c) {
-			return !c || c->instanceId() == instanceId;
-		});
+		auto it = std::remove_if(controllers_.begin(), controllers_.end(),
+					 [&](const auto &c) { return !c || c->instanceId() == instanceId; });
 		if (it != controllers_.end()) {
 			controllers_.erase(it, controllers_.end());
 			removed = true;
@@ -70,9 +69,8 @@ uint64_t SourceRegistry::addChangeListener(ChangeCallback cb)
 void SourceRegistry::removeChangeListener(uint64_t listenerId)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	auto it = std::remove_if(listeners_.begin(), listeners_.end(), [&](const auto &p) {
-		return p.first == listenerId;
-	});
+	auto it = std::remove_if(listeners_.begin(), listeners_.end(),
+				 [&](const auto &p) { return p.first == listenerId; });
 	listeners_.erase(it, listeners_.end());
 }
 

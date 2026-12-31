@@ -42,10 +42,7 @@ std::vector<WindowEntry> enumerateVisibleWindows(uint32_t excludePid);
 IconRgba extractIconRgba(HWND hwnd, const std::string &exeFullPath);
 
 // Builds rich ProcessMetadata (display window title, exe name, icon) for an audio-producing PID.
-ProcessMetadata buildProcessMetadata(
-	uint32_t audioPid,
-	const std::vector<ProcessNode> &procTree,
-	const std::unordered_map<uint32_t, WindowEntry> &windowsByPid,
-	bool includeIcon);
+ProcessMetadata buildProcessMetadata(uint32_t audioPid, const std::vector<ProcessNode> &procTree,
+				     const std::unordered_map<uint32_t, WindowEntry> &windowsByPid, bool includeIcon);
 
 } // namespace obs_app_mixer::win
