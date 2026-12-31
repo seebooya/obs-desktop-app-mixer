@@ -1,0 +1,134 @@
+# seebooya's mixer for OBS (Desktop App Audio Mixer)
+
+<p align="center">
+  <a href="#-русский"><b>🇷🇺 Русский</b></a> &nbsp;|&nbsp; <a href="#-english"><b>🇬🇧 English</b></a>
+</p>
+
+---
+
+## 🇷🇺 Русский
+
+Независимый пооконный микшер звука «Рабочего стола» для **OBS Studio (Windows 10/11 x64)**. Позволяет регулировать громкость, отключать (**Mute**) и выделять (**Solo**) **каждое отдельное окно/приложение** только для стрима и записи — **громкость в ваших наушниках/колонках при этом не меняется**.
+
+### Возможности
+
+- **Умный «Рабочий стол» через WASAPI Process Loopback**: автоматически обнаруживает все приложения, воспроизводящие звук (`IAudioSessionManager2` + `IAudioSessionNotification`), и захватывает их через `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`.
+- **Независимый баланс для OBS**: убавьте Discord, замьютьте Telegram или приглушите игру на стриме, оставив комфортную громкость у себя в наушниках.
+- **Отдельные настройки для выбранных сцен + плавный фейд**:
+  - По умолчанию все сцены используют **общие настройки** звука.
+  - Для любой конкретной сцены можно нажать кнопку **«Отдельно»** — её уровни громкости, Mute и закреплённые приложения сохраняются независимо (привязка по UUID сцены, не сбрасывается при переименовании).
+  - При переключении сцен громкость и Mute **плавно перетекают по S-кривой** синхронно с длительностью перехода сцен в OBS.
+- **Удобная док-панель в OBS** (`Док-панели → Микшер окон (Рабочий стол)`):
+  - Переключение между **горизонтальным** и **вертикальным** видом ползунков (выбор сохраняется).
+  - Защита от случайного прокручивания колёсиком мыши: громкость меняется только при нажатии и зажатии ЛКМ (двойной клик сбрасывает на `0.0 dB`).
+  - Иконка и заголовок каждого окна + имя `.exe`, плавный **VU-метр** (30 FPS) с Peak Hold и индикацией звука даже у замьюченных окон.
+  - Кнопки **M (Mute)**, **S (Solo)**, **📌 (Закрепить)** и ручное добавление окна (**«+ Окно»**).
+  - Поиск/фильтр окон, режим «Показывать только звучащие окна» и автопроверка стандартного «Аудио рабочего стола» с отключением в 1 клик.
+- **Чистый звук без щелчков и эха**: дедупликация деревьев процессов (Chrome, Edge, Discord, Electron), исключение самого OBS и его браузерных источников, по-сэмпловое сглаживание (de-zippering) и мягкий выходной лимитер.
+
+### Требования
+
+- **Windows 10 версии 21H2 / build 20348+** или **Windows 11** (64-bit).
+- **OBS Studio 30.0+** (собрано под SDK OBS Studio 31.1.1 / Qt6).
+
+### Установка (3 способа)
+
+#### Способ 1 — Готовый релиз из GitHub Releases (рекомендуется)
+
+1. Скачайте архив `seebooya-obs-mixer-v1.0.0-windows-x64.zip` из раздела **Releases**.
+2. Распакуйте архив в любую папку и закройте OBS Studio.
+3. Запустите **`install-plugin.bat`** и подтвердите права Администратора.
+
+#### Способ 2 — Установка из существующего файла (`.dll` или `.zip`)
+
+- Запустите **`install-plugin.bat`** — если рядом лежит готовый `obs-desktop-app-mixer.dll` или релизный `.zip`, скрипт установит его автоматически.
+- Либо **перетащите** файл `.dll` / `.zip` прямо на `install-plugin.bat`, либо выберите его через встроенный диалог проводника.
+
+#### Способ 3 — Локальная сборка из исходников в 1 клик (с автозагрузкой компонентов)
+
+1. Скачайте или клонируйте репозиторий.
+2. Запустите **`build-and-install.bat`** — скрипт сам проверит и при необходимости установит/подтянет:
+   - **Visual Studio 2022 C++ Build Tools** (через `winget`),
+   - **CMake 3.28+** (через `winget`),
+   - **OBS Studio 31.1.1 SDK**, **Qt6** и **obs-deps** (автоматически через `buildspec.json`),
+   соберёт `obs-desktop-app-mixer.dll`, прогонит юнит-тесты аудио-ядра, обновит релизный пакет в папке `release\` и установит плагин в OBS Studio.
+
+> Для упаковки релизного архива для GitHub Releases из уже собранного `build_x64` запустите **`build-release.bat`**.  
+> Для полного удаления плагина из OBS Studio используйте **`uninstall-plugin.bat`**.
+
+### Как пользоваться в OBS
+
+1. Запустите OBS Studio.
+2. Откройте док-панель: **Док-панели → Микшер окон (Рабочий стол)**.
+3. Нажмите в доке кнопку **«+ Добавить источник в текущую сцену»** (в остальные сцены добавляйте его через *«Добавить существующий»*, чтобы настройки синхронизировались между сценами).
+4. Если включён стандартный «Аудио рабочего стола», нажмите **«Замьютить»** на жёлтой плашке вверху дока.
+5. Для сцены, которой нужны отдельные уровни звука, нажмите **«Отдельно»** под строкой поиска.
+
+---
+
+## 🇬🇧 English
+
+An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windows 10/11 x64)**. Control volume, **Mute**, and **Solo** for **each individual application/window** exclusively for your stream and recording — **without changing the volume in your headphones or speakers**.
+
+### Features
+
+- **Smart Desktop Audio via WASAPI Process Loopback**: automatically detects every app playing audio (`IAudioSessionManager2` + `IAudioSessionNotification`) and captures its process tree via `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`.
+- **Independent OBS mix**: turn down Discord, mute Telegram, or lower game audio on stream while keeping your local listening levels untouched.
+- **Per-scene audio overrides + smooth transitions**:
+  - By default, all scenes share the same **combined** audio profile.
+  - Click **Separate** on any specific scene to save independent volume, Mute, and pinned app settings just for that scene (keyed by OBS scene UUID, so renaming scenes never breaks saved profiles).
+  - Switching scenes **smoothly crossfades** volume and Mute/Unmute along an S-curve synced to your OBS scene transition duration.
+- **Clean OBS Dock UI** (`Docks → Desktop App Audio Mixer`):
+  - Switch between **horizontal** and **vertical** slider layouts (preference is persisted across restarts).
+  - Scroll-wheel safe: mouse wheel scrolling never accidentally changes volume; volume adjusts only when pressing and holding the left mouse button (double-click resets to `0.0 dB`).
+  - Window icon, title + `.exe` name, smooth **30 FPS VU meter** with Peak Hold and pre-fader activity indicator even while muted.
+  - **M (Mute)**, **S (Solo)**, **📌 (Pin)** buttons, manual **+ Window** picker, search filter, "Show only audible windows" mode, and 1-click warning to mute standard OBS Desktop Audio (prevents doubled audio).
+- **Click-free, echo-free DSP**: automatic process-tree deduplication (Chrome, Edge, Discord, Electron), automatic exclusion of OBS and its browser sources, per-sample gain de-zippering, and an optional transparent soft limiter.
+
+### Requirements
+
+- **Windows 10 21H2 / build 20348+** or **Windows 11** (64-bit).
+- **OBS Studio 30.0+** (built against OBS Studio 31.1.1 SDK / Qt6).
+
+### Installation (3 options)
+
+#### Option 1 — Prebuilt GitHub Release (Recommended)
+
+1. Download `seebooya-obs-mixer-v1.0.0-windows-x64.zip` from **Releases**.
+2. Extract the archive to any folder and close OBS Studio.
+3. Run **`install-plugin.bat`** and accept the Administrator prompt.
+
+#### Option 2 — Install from an existing file (`.dll` or `.zip`)
+
+- Run **`install-plugin.bat`** — if `obs-desktop-app-mixer.dll` or a release `.zip` is next to it, it installs automatically.
+- Or **drag and drop** an existing `.dll` / `.zip` directly onto `install-plugin.bat`, or pick it via the built-in file picker dialog.
+
+#### Option 3 — One-click local build from source (auto-downloads all dependencies)
+
+1. Download or clone this repository.
+2. Run **`build-and-install.bat`** — it automatically checks for and pulls everything required:
+   - **Visual Studio 2022 C++ Build Tools** (via `winget`),
+   - **CMake 3.28+** (via `winget`),
+   - **OBS Studio 31.1.1 SDK**, **Qt6**, and **obs-deps** (automatically via `buildspec.json`),
+   builds `obs-desktop-app-mixer.dll`, runs the core audio unit tests, generates the release bundle in `release\`, and installs the plugin into OBS Studio.
+
+> To package a GitHub Release archive from an existing `build_x64` build, run **`build-release.bat`**.  
+> To cleanly remove the plugin from OBS Studio, run **`uninstall-plugin.bat`**.
+
+### Usage in OBS
+
+1. Launch OBS Studio.
+2. Open the dock: **Docks → Desktop App Audio Mixer**.
+3. Click **+ Add Source to Current Scene** (add it to other scenes using *Add Existing* so they share the same mixer instance).
+4. If OBS's default Desktop Audio is active, click **Mute It** on the yellow banner at the top of the dock to avoid echo.
+5. On any scene that needs its own custom mix, toggle **Separate** right below the search bar.
+
+---
+
+## Manual Build & Unit Tests / Ручная сборка и тесты
+
+```powershell
+cmake --preset windows-x64 -DBUILD_CORE_TESTS=ON
+cmake --build --preset windows-x64 --config RelWithDebInfo
+.\build_x64\RelWithDebInfo\mixer_core_tests.exe
+```
