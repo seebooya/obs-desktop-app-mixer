@@ -14,6 +14,7 @@ public:
 	void setOrientation(Qt::Orientation orientation);
 	Qt::Orientation orientation() const noexcept { return orientation_; }
 
+	void setThickness(int px);
 	void setLevels(float postPeakDb, float peakHoldDb, float prePeakDb, bool muted);
 
 	QSize sizeHint() const override;
@@ -27,6 +28,7 @@ private:
 	void applyOrientationGeometry();
 
 	Qt::Orientation orientation_ = Qt::Horizontal;
+	int thickness_ = 0; // 0 = default (7px horizontal, 9px vertical)
 	float postPeakDb_ = kMinDb;
 	float peakHoldDb_ = kMinDb;
 	float prePeakDb_ = kMinDb;

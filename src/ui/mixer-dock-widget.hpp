@@ -4,6 +4,7 @@
 #include "ui/app-channel-widget.hpp"
 #include "ui/vu-meter-widget.hpp"
 
+#include <QAction>
 #include <QBoxLayout>
 #include <QComboBox>
 #include <QFrame>
@@ -51,8 +52,10 @@ private:
 	std::shared_ptr<MixerSourceController> currentController() const;
 	void setVerticalLayout(bool vertical);
 	void applyListLayoutOrientation();
+	void applyThemeStyles();
 	void updateLayoutToggleButton();
 	void updateSceneProfileBar();
+	void updateMasterDbReadout(float masterDb, bool hasSource);
 	void retranslateUi();
 	void checkDefaultDesktopAudioWarning();
 	void rebuildOrUpdateChannels(const std::vector<ChannelSnapshot> &snapshots);
@@ -62,7 +65,10 @@ private:
 	uint64_t selectedInstanceId_ = 0;
 	bool showOnlyAudible_ = false;
 	bool verticalLayout_ = false;
+	bool applyingTheme_ = false;
 	int tickCounter_ = 0;
+	QString lastMasterDbText_;
+	int lastMasterDbMode_ = -1;
 
 	QTimer *refreshTimer_ = nullptr;
 
@@ -78,12 +84,14 @@ private:
 	// Header toolbar
 	QComboBox *sourceSelector_ = nullptr;
 	QLineEdit *searchEdit_ = nullptr;
+	QAction *searchIconAction_ = nullptr;
 	QToolButton *addWindowBtn_ = nullptr;
 	QToolButton *layoutToggleBtn_ = nullptr;
 	QToolButton *settingsBtn_ = nullptr;
 
 	// Active scene profile bar (shared vs per-scene override)
 	QFrame *sceneProfileBar_ = nullptr;
+	QLabel *sceneStatusDot_ = nullptr;
 	QLabel *sceneScopeLabel_ = nullptr;
 	QToolButton *sceneOverrideBtn_ = nullptr;
 
@@ -95,9 +103,12 @@ private:
 	std::unordered_map<std::string, AppChannelWidget *> channelWidgets_;
 	std::vector<std::string> lastOrder_;
 
-	// Footer master meter
+	// Footer master strip
+	QFrame *footerDivider_ = nullptr;
 	QLabel *statusCountLabel_ = nullptr;
+	QLabel *masterIconLabel_ = nullptr;
 	VuMeterWidget *masterVuMeter_ = nullptr;
+	QLabel *masterDbLabel_ = nullptr;
 };
 
 } // namespace obs_app_mixer::ui

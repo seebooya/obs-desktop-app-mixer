@@ -88,6 +88,7 @@ target_sources(
     src/obs/source-registry.cpp
     src/obs/mixer-source.hpp
     src/obs/mixer-source.cpp
+    src/ui/ui-theme.hpp
     src/ui/vu-meter-widget.hpp
     src/ui/vu-meter-widget.cpp
     src/ui/app-channel-widget.hpp

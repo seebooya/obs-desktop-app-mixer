@@ -2,6 +2,7 @@
 #include "obs/plugin-locale.hpp"
 #include "obs/source-registry.hpp"
 #include "plugin-support.h"
+#include "ui/ui-theme.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -15,9 +16,7 @@
 #include <QIcon>
 #include <QMenu>
 #include <QMetaObject>
-#include <QPainter>
 #include <QPalette>
-#include <QPixmap>
 #include <QPoint>
 #include <QPointer>
 #include <QScrollBar>
@@ -82,37 +81,6 @@ uint32_t queryObsTransitionDurationMs()
 	return (dur > 0) ? static_cast<uint32_t>(dur) : 0;
 }
 
-QIcon makeSliderLayoutIcon(bool verticalBars, const QColor &color)
-{
-	QPixmap pm(16, 16);
-	pm.fill(Qt::transparent);
-
-	QPainter p(&pm);
-	p.setRenderHint(QPainter::Antialiasing, true);
-	p.setPen(Qt::NoPen);
-	p.setBrush(color);
-
-	if (verticalBars) {
-		// Three vertical fader tracks with knobs
-		const int xs[3] = {3, 8, 13};
-		const int knobYs[3] = {5, 10, 7};
-		for (int i = 0; i < 3; ++i) {
-			p.drawRoundedRect(QRectF(xs[i] - 0.75, 2.0, 1.5, 12.0), 0.75, 0.75);
-			p.drawRoundedRect(QRectF(xs[i] - 2.0, knobYs[i] - 1.5, 4.0, 3.0), 1.0, 1.0);
-		}
-	} else {
-		// Three horizontal slider tracks with knobs
-		const int ys[3] = {3, 8, 13};
-		const int knobXs[3] = {10, 5, 11};
-		for (int i = 0; i < 3; ++i) {
-			p.drawRoundedRect(QRectF(2.0, ys[i] - 0.75, 12.0, 1.5), 0.75, 0.75);
-			p.drawRoundedRect(QRectF(knobXs[i] - 1.5, ys[i] - 2.0, 3.0, 4.0), 1.0, 1.0);
-		}
-	}
-
-	return QIcon(pm);
-}
-
 } // namespace
 
 MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
@@ -123,14 +91,12 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	verticalLayout_ = uiSettings.value("verticalLayout", false).toBool();
 
 	auto *root = new QVBoxLayout(this);
-	root->setContentsMargins(8, 8, 8, 8);
+	root->setContentsMargins(8, 8, 8, 7);
 	root->setSpacing(6);
 
 	// 1. "No source in scene" quick-setup banner
 	noSourceBanner_ = new QFrame(this);
-	noSourceBanner_->setStyleSheet(
-		"QFrame { background-color: rgba(58, 114, 196, 45); border: 1px solid rgba(80, 140, 230, 110);"
-		" border-radius: 6px; }");
+	noSourceBanner_->setObjectName("NoSourceBanner");
 	auto *noSrcLayout = new QVBoxLayout(noSourceBanner_);
 	noSrcLayout->setContentsMargins(10, 8, 10, 8);
 	noSrcLayout->setSpacing(6);
@@ -141,15 +107,14 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	noSrcLayout->addWidget(noSourceLabel_);
 
 	addSourceBtn_ = new QPushButton(QString::fromUtf8(obs_module_text("Dock.AddSourceBtn")), noSourceBanner_);
+	addSourceBtn_->setCursor(Qt::PointingHandCursor);
 	connect(addSourceBtn_, &QPushButton::clicked, this, &MixerDockWidget::onAddSourceToSceneClicked);
 	noSrcLayout->addWidget(addSourceBtn_);
 	root->addWidget(noSourceBanner_);
 
 	// 2. Duplicate Desktop Audio warning banner
 	echoWarningBanner_ = new QFrame(this);
-	echoWarningBanner_->setStyleSheet(
-		"QFrame { background-color: rgba(212, 155, 36, 42); border: 1px solid rgba(230, 175, 46, 120);"
-		" border-radius: 6px; }");
+	echoWarningBanner_->setObjectName("EchoWarningBanner");
 	auto *warnLayout = new QHBoxLayout(echoWarningBanner_);
 	warnLayout->setContentsMargins(8, 5, 8, 5);
 	warnLayout->setSpacing(6);
@@ -159,8 +124,10 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	echoWarnLabel_->setStyleSheet("border: none; background: transparent; font-size: 11px;");
 	warnLayout->addWidget(echoWarnLabel_, 1);
 
-	muteDesktopBtn_ = new QPushButton(QString::fromUtf8(obs_module_text("Dock.MuteDesktopBtn")), echoWarningBanner_);
+	muteDesktopBtn_ =
+		new QPushButton(QString::fromUtf8(obs_module_text("Dock.MuteDesktopBtn")), echoWarningBanner_);
 	muteDesktopBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+	muteDesktopBtn_->setCursor(Qt::PointingHandCursor);
 	connect(muteDesktopBtn_, &QPushButton::clicked, this, &MixerDockWidget::onMuteDesktopAudioClicked);
 	warnLayout->addWidget(muteDesktopBtn_);
 	echoWarningBanner_->setVisible(false);
@@ -173,7 +140,7 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 		&MixerDockWidget::onSourceSelectionChanged);
 	root->addWidget(sourceSelector_);
 
-	// 4. Toolbar: Search + Add Window + Settings
+	// 4. Toolbar: Search + Add Window + Layout Toggle + Settings
 	auto *toolbar = new QHBoxLayout();
 	toolbar->setContentsMargins(0, 0, 0, 0);
 	toolbar->setSpacing(4);
@@ -181,35 +148,47 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	searchEdit_ = new QLineEdit(this);
 	searchEdit_->setPlaceholderText(QString::fromUtf8(obs_module_text("Dock.SearchPlaceholder")));
 	searchEdit_->setClearButtonEnabled(true);
+	searchEdit_->setFixedHeight(27);
+	searchIconAction_ = searchEdit_->addAction(QIcon(), QLineEdit::LeadingPosition);
 	toolbar->addWidget(searchEdit_, 1);
 
 	addWindowBtn_ = new QToolButton(this);
 	addWindowBtn_->setText(QString::fromUtf8(obs_module_text("Dock.AddWindowBtn")));
 	addWindowBtn_->setToolTip(QString::fromUtf8(obs_module_text("Dock.AddWindowTooltip")));
+	addWindowBtn_->setFixedHeight(27);
+	addWindowBtn_->setCursor(Qt::PointingHandCursor);
 	connect(addWindowBtn_, &QToolButton::clicked, this, &MixerDockWidget::onShowAddWindowMenu);
 	toolbar->addWidget(addWindowBtn_);
 
 	layoutToggleBtn_ = new QToolButton(this);
 	layoutToggleBtn_->setCheckable(true);
 	layoutToggleBtn_->setChecked(verticalLayout_);
-	layoutToggleBtn_->setIconSize(QSize(16, 16));
+	layoutToggleBtn_->setFixedSize(27, 27);
+	layoutToggleBtn_->setIconSize(QSize(15, 15));
+	layoutToggleBtn_->setCursor(Qt::PointingHandCursor);
 	connect(layoutToggleBtn_, &QToolButton::clicked, this, &MixerDockWidget::onToggleLayoutClicked);
 	toolbar->addWidget(layoutToggleBtn_);
 
 	settingsBtn_ = new QToolButton(this);
-	settingsBtn_->setText(QString::fromUtf8("\xE2\x9A\x99")); // gear
+	settingsBtn_->setFixedSize(27, 27);
+	settingsBtn_->setIconSize(QSize(15, 15));
+	settingsBtn_->setCursor(Qt::PointingHandCursor);
 	settingsBtn_->setToolTip(QString::fromUtf8(obs_module_text("Dock.SettingsTooltip")));
 	connect(settingsBtn_, &QToolButton::clicked, this, &MixerDockWidget::onShowSettingsMenu);
 	toolbar->addWidget(settingsBtn_);
 
 	root->addLayout(toolbar);
 
-	// 4b. Active scene profile bar (shared across scenes vs separate for this scene)
+	// 4b. Compact active scene profile bar (shared across scenes vs separate for this scene)
 	sceneProfileBar_ = new QFrame(this);
 	sceneProfileBar_->setObjectName("SceneProfileBar");
 	auto *sceneLayout = new QHBoxLayout(sceneProfileBar_);
-	sceneLayout->setContentsMargins(7, 4, 6, 4);
+	sceneLayout->setContentsMargins(8, 4, 5, 4);
 	sceneLayout->setSpacing(6);
+
+	sceneStatusDot_ = new QLabel(sceneProfileBar_);
+	sceneStatusDot_->setFixedSize(7, 7);
+	sceneLayout->addWidget(sceneStatusDot_);
 
 	sceneScopeLabel_ = new QLabel(sceneProfileBar_);
 	sceneScopeLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -220,6 +199,7 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	sceneOverrideBtn_->setText(QString::fromUtf8(obs_module_text("Dock.SceneSeparateBtn")));
 	sceneOverrideBtn_->setCheckable(true);
 	sceneOverrideBtn_->setAutoRaise(false);
+	sceneOverrideBtn_->setCursor(Qt::PointingHandCursor);
 	connect(sceneOverrideBtn_, &QToolButton::clicked, this, &MixerDockWidget::onSceneOverrideToggled);
 	sceneLayout->addWidget(sceneOverrideBtn_);
 
@@ -234,12 +214,11 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 
 	listContainer_ = new QWidget(scrollArea_);
 	listLayout_ = new QBoxLayout(QBoxLayout::TopToBottom, listContainer_);
-	listLayout_->setSpacing(6);
+	listLayout_->setSpacing(5);
 
 	emptyStateLabel_ = new QLabel(QString::fromUtf8(obs_module_text("Dock.EmptyState")), listContainer_);
 	emptyStateLabel_->setWordWrap(true);
 	emptyStateLabel_->setAlignment(Qt::AlignCenter);
-	emptyStateLabel_->setStyleSheet("color: rgba(165, 172, 188, 190); padding: 18px 8px;");
 	listLayout_->addWidget(emptyStateLabel_, 1);
 	listLayout_->addStretch(1);
 
@@ -247,20 +226,36 @@ MixerDockWidget::MixerDockWidget(QWidget *parent) : QWidget(parent)
 	root->addWidget(scrollArea_, 1);
 
 	applyListLayoutOrientation();
-	updateLayoutToggleButton();
 
-	// 6. Footer status + Master VU meter
+	// 6. Footer divider + status count + Master VU meter + live Master peak dB readout
+	footerDivider_ = new QFrame(this);
+	footerDivider_->setFixedHeight(1);
+	root->addWidget(footerDivider_);
+
 	auto *footer = new QHBoxLayout();
-	footer->setContentsMargins(2, 2, 2, 0);
-	footer->setSpacing(8);
+	footer->setContentsMargins(2, 1, 2, 0);
+	footer->setSpacing(6);
 
 	statusCountLabel_ = new QLabel(this);
-	statusCountLabel_->setStyleSheet("color: rgba(165, 172, 188, 200); font-size: 11px;");
 	footer->addWidget(statusCountLabel_);
 
+	masterIconLabel_ = new QLabel(this);
+	masterIconLabel_->setFixedSize(14, 14);
+	footer->addWidget(masterIconLabel_);
+
 	masterVuMeter_ = new VuMeterWidget(Qt::Horizontal, this);
+	masterVuMeter_->setThickness(8);
 	footer->addWidget(masterVuMeter_, 1);
+
+	masterDbLabel_ = new QLabel(this);
+	masterDbLabel_->setFont(makeTabularFont(masterDbLabel_->font(), -1.0));
+	masterDbLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	masterDbLabel_->setFixedWidth(56);
+	footer->addWidget(masterDbLabel_);
+
 	root->addLayout(footer);
+
+	applyThemeStyles();
 
 	// Subscribe to source registry changes (marshalled safely onto the Qt UI thread)
 	QPointer<MixerDockWidget> guard(this);
@@ -299,7 +294,7 @@ MixerDockWidget::~MixerDockWidget()
 void MixerDockWidget::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
-	updateLayoutToggleButton();
+	applyThemeStyles();
 	refreshSourceList();
 	if (refreshTimer_ && !refreshTimer_->isActive()) {
 		refreshTimer_->start();
@@ -317,8 +312,12 @@ void MixerDockWidget::hideEvent(QHideEvent *event)
 void MixerDockWidget::changeEvent(QEvent *event)
 {
 	QWidget::changeEvent(event);
-	if (event && (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)) {
-		updateLayoutToggleButton();
+	if (applyingTheme_) {
+		return;
+	}
+	if (event && (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange)) {
+		applyThemeStyles();
+		updateSceneProfileBar();
 	}
 }
 
@@ -339,16 +338,77 @@ bool MixerDockWidget::eventFilter(QObject *watched, QEvent *event)
 	return QWidget::eventFilter(watched, event);
 }
 
+void MixerDockWidget::applyThemeStyles()
+{
+	if (applyingTheme_) {
+		return;
+	}
+	applyingTheme_ = true;
+	const UiColors c = resolveUiColors(palette());
+
+	noSourceBanner_->setStyleSheet(QString("#NoSourceBanner { background-color: rgba(58, 114, 196, %1);"
+					       " border: 1px solid rgba(80, 140, 230, 120); border-radius: 7px; }")
+					       .arg(c.dark ? 42 : 28));
+
+	echoWarningBanner_->setStyleSheet(QString("#EchoWarningBanner { background-color: rgba(212, 155, 36, %1);"
+						  " border: 1px solid rgba(230, 175, 46, 130); border-radius: 7px; }")
+						  .arg(c.dark ? 40 : 32));
+
+	searchEdit_->setStyleSheet(QString("QLineEdit { background-color: %1; border: 1px solid %2; border-radius: 5px;"
+					   " padding: 2px 6px; color: %3; }"
+					   "QLineEdit:focus { border-color: %4; }")
+					   .arg(rgbaCss(c.dark ? QColor(24, 27, 34, 200) : QColor(255, 255, 255, 235)),
+						rgbaCss(c.controlBorder), rgbaCss(c.textPrimary), c.accentBlue.name()));
+
+	if (searchIconAction_) {
+		searchIconAction_->setIcon(makeSearchIcon(c.textMuted));
+	}
+
+	const QString toolBtnStyle =
+		QString("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 5px;"
+			" padding: 0px 8px; color: %3; font-size: 11px; }"
+			"QToolButton:hover { background-color: %4; border-color: %5; }"
+			"QToolButton:disabled { opacity: 0.45; }")
+			.arg(rgbaCss(c.controlBg), rgbaCss(c.controlBorder), rgbaCss(c.textPrimary),
+			     rgbaCss(c.controlBgHover), rgbaCss(c.cardBorderHover));
+
+	addWindowBtn_->setStyleSheet(toolBtnStyle);
+
+	settingsBtn_->setStyleSheet(
+		QString("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 5px; padding: 0px; }"
+			"QToolButton:hover { background-color: %3; border-color: %4; }"
+			"QToolButton:disabled { opacity: 0.45; }")
+			.arg(rgbaCss(c.controlBg), rgbaCss(c.controlBorder), rgbaCss(c.controlBgHover),
+			     rgbaCss(c.cardBorderHover)));
+	settingsBtn_->setIcon(makeGearIcon(c.textSecondary));
+
+	emptyStateLabel_->setStyleSheet(
+		QString("color: %1; padding: 20px 10px; background: transparent;").arg(rgbaCss(c.textSecondary)));
+
+	footerDivider_->setStyleSheet(QString("background-color: %1; border: none;").arg(rgbaCss(c.separator)));
+
+	statusCountLabel_->setStyleSheet(
+		QString("color: %1; font-size: 11px; background: transparent;").arg(rgbaCss(c.textSecondary)));
+
+	masterIconLabel_->setPixmap(makeSpeakerPixmap(c.textSecondary));
+
+	lastMasterDbMode_ = -1;
+	updateLayoutToggleButton();
+	applyingTheme_ = false;
+}
+
 void MixerDockWidget::applyListLayoutOrientation()
 {
 	if (verticalLayout_) {
 		listLayout_->setDirection(QBoxLayout::LeftToRight);
 		listLayout_->setContentsMargins(0, 0, 0, 2);
+		listLayout_->setSpacing(6);
 		scrollArea_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 		scrollArea_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 	} else {
 		listLayout_->setDirection(QBoxLayout::TopToBottom);
 		listLayout_->setContentsMargins(0, 0, 2, 0);
+		listLayout_->setSpacing(5);
 		scrollArea_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 		scrollArea_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 	}
@@ -359,11 +419,25 @@ void MixerDockWidget::updateLayoutToggleButton()
 	if (!layoutToggleBtn_) {
 		return;
 	}
-	const QColor iconColor = palette().color(QPalette::ButtonText);
+	const UiColors c = resolveUiColors(palette());
 	layoutToggleBtn_->setChecked(verticalLayout_);
-	layoutToggleBtn_->setIcon(makeSliderLayoutIcon(verticalLayout_, iconColor));
-	layoutToggleBtn_->setToolTip(QString::fromUtf8(obs_module_text(
-		verticalLayout_ ? "Dock.LayoutSwitchToHorizontal" : "Dock.LayoutSwitchToVertical")));
+	if (verticalLayout_) {
+		layoutToggleBtn_->setStyleSheet(
+			QString("QToolButton { background-color: %1; border: 1px solid rgba(255,255,255,35);"
+				" border-radius: 5px; padding: 0px; }"
+				"QToolButton:hover { background-color: %2; }")
+				.arg(c.accentBlue.name(), c.accentBlueHover.name()));
+		layoutToggleBtn_->setIcon(makeSliderLayoutIcon(true, QColor(Qt::white)));
+	} else {
+		layoutToggleBtn_->setStyleSheet(QString("QToolButton { background-color: %1; border: 1px solid %2;"
+							" border-radius: 5px; padding: 0px; }"
+							"QToolButton:hover { background-color: %3; border-color: %4; }")
+							.arg(rgbaCss(c.controlBg), rgbaCss(c.controlBorder),
+							     rgbaCss(c.controlBgHover), rgbaCss(c.cardBorderHover)));
+		layoutToggleBtn_->setIcon(makeSliderLayoutIcon(false, c.textSecondary));
+	}
+	layoutToggleBtn_->setToolTip(QString::fromUtf8(
+		obs_module_text(verticalLayout_ ? "Dock.LayoutSwitchToHorizontal" : "Dock.LayoutSwitchToVertical")));
 }
 
 void MixerDockWidget::setVerticalLayout(bool vertical)
@@ -470,9 +544,9 @@ void MixerDockWidget::updateSceneProfileBar()
 		return;
 	}
 
+	const UiColors c = resolveUiColors(palette());
 	const bool isSeparate = ctrl->isActiveSceneOverrideEnabled();
-	const QString displayScene =
-		QString::fromStdString(!sceneName.empty() ? sceneName : sceneKey);
+	const QString displayScene = QString::fromStdString(!sceneName.empty() ? sceneName : sceneKey);
 
 	sceneProfileBar_->setVisible(true);
 	sceneOverrideBtn_->blockSignals(true);
@@ -481,29 +555,85 @@ void MixerDockWidget::updateSceneProfileBar()
 
 	if (isSeparate) {
 		sceneProfileBar_->setStyleSheet(
-			"#SceneProfileBar { background-color: rgba(58, 114, 196, 38);"
-			" border: 1px solid rgba(80, 140, 230, 120); border-radius: 5px; }");
+			QString("#SceneProfileBar { background-color: rgba(64, 124, 226, %1);"
+				" border: 1px solid rgba(82, 142, 242, 125); border-radius: 6px; }")
+				.arg(c.dark ? 36 : 24));
+		sceneStatusDot_->setStyleSheet(QString("background-color: %1; border-radius: 3px; border: none;")
+						       .arg(c.accentBlueHover.name()));
 		sceneScopeLabel_->setText(
 			QString::fromUtf8(obs_module_text("Dock.SceneScopeSeparate")).arg(displayScene));
+		sceneScopeLabel_->setStyleSheet(
+			QString("border: none; background: transparent; font-size: 11px; color: %1;")
+				.arg(rgbaCss(c.textPrimary)));
 		sceneOverrideBtn_->setStyleSheet(
-			"QToolButton { background-color: #3a72c4; color: white; border-radius: 3px;"
-			" padding: 2px 6px; font-size: 11px; font-weight: bold; }");
-		const QString tip =
-			QString::fromUtf8(obs_module_text("Dock.SceneSeparateTooltipOn")).arg(displayScene);
+			QString("QToolButton { background-color: %1; color: white; border: 1px solid rgba(255,255,255,35);"
+				" border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: bold; }"
+				"QToolButton:hover { background-color: %2; }")
+				.arg(c.accentBlue.name(), c.accentBlueHover.name()));
+		const QString tip = QString::fromUtf8(obs_module_text("Dock.SceneSeparateTooltipOn")).arg(displayScene);
 		sceneScopeLabel_->setToolTip(tip);
 		sceneOverrideBtn_->setToolTip(tip);
 	} else {
 		sceneProfileBar_->setStyleSheet(
-			"#SceneProfileBar { background-color: rgba(128, 136, 152, 16);"
-			" border: 1px solid rgba(140, 148, 165, 50); border-radius: 5px; }");
+			QString("#SceneProfileBar { background-color: %1; border: 1px solid %2; border-radius: 6px; }")
+				.arg(rgbaCss(c.controlBg), rgbaCss(c.cardBorder)));
+		sceneStatusDot_->setStyleSheet(
+			QString("background-color: %1; border-radius: 3px; border: none;").arg(rgbaCss(c.textMuted)));
 		sceneScopeLabel_->setText(
 			QString::fromUtf8(obs_module_text("Dock.SceneScopeShared")).arg(displayScene));
+		sceneScopeLabel_->setStyleSheet(
+			QString("border: none; background: transparent; font-size: 11px; color: %1;")
+				.arg(rgbaCss(c.textSecondary)));
 		sceneOverrideBtn_->setStyleSheet(
-			"QToolButton { border-radius: 3px; padding: 2px 6px; font-size: 11px; }");
+			QString("QToolButton { background-color: %1; border: 1px solid %2; border-radius: 4px;"
+				" padding: 2px 8px; font-size: 11px; color: %3; }"
+				"QToolButton:hover { background-color: %4; border-color: %5; }")
+				.arg(rgbaCss(c.controlBg), rgbaCss(c.controlBorder), rgbaCss(c.textPrimary),
+				     rgbaCss(c.controlBgHover), rgbaCss(c.cardBorderHover)));
 		const QString tip =
 			QString::fromUtf8(obs_module_text("Dock.SceneSeparateTooltipOff")).arg(displayScene);
 		sceneScopeLabel_->setToolTip(tip);
 		sceneOverrideBtn_->setToolTip(tip);
+	}
+}
+
+void MixerDockWidget::updateMasterDbReadout(float masterDb, bool hasSource)
+{
+	if (!masterDbLabel_) {
+		return;
+	}
+	QString text;
+	int mode = 0; // 0 = silent/muted, 1 = normal, 2 = hot (-9..-2 dB), 3 = clip (>-2 dB)
+	if (!hasSource || masterDb <= kMinDb + 0.5f) {
+		text = QString::fromUtf8("-\xE2\x88\x9E dB");
+		mode = 0;
+	} else {
+		text = QString("%1 dB").arg(masterDb, 0, 'f', 1);
+		if (masterDb > -2.0f) {
+			mode = 3;
+		} else if (masterDb > -9.0f) {
+			mode = 2;
+		} else {
+			mode = 1;
+		}
+	}
+
+	if (text != lastMasterDbText_) {
+		masterDbLabel_->setText(text);
+		lastMasterDbText_ = text;
+	}
+	if (mode != lastMasterDbMode_) {
+		const UiColors c = resolveUiColors(palette());
+		QColor col = c.textMuted;
+		if (mode == 1) {
+			col = c.textSecondary;
+		} else if (mode == 2) {
+			col = c.dark ? QColor(245, 196, 81) : QColor(184, 121, 0);
+		} else if (mode == 3) {
+			col = QColor(244, 102, 102);
+		}
+		masterDbLabel_->setStyleSheet(QString("color: %1; background: transparent;").arg(rgbaCss(col)));
+		lastMasterDbMode_ = mode;
 	}
 }
 
@@ -571,6 +701,7 @@ void MixerDockWidget::refreshSourceList()
 		sceneProfileBar_->setVisible(false);
 		statusCountLabel_->setText(QString::fromUtf8(obs_module_text("Dock.StatusNoSource")));
 		masterVuMeter_->setLevels(kMinDb, kMinDb, kMinDb, true);
+		updateMasterDbReadout(kMinDb, false);
 	} else {
 		updateSceneProfileBar();
 		checkDefaultDesktopAudioWarning();
@@ -598,8 +729,8 @@ void MixerDockWidget::onAddSourceToSceneClicked()
 	}
 	obs_scene_t *scene = obs_scene_from_source(sceneSrc);
 	if (scene) {
-		obs_source_t *newSrc = obs_source_create(
-			kMixerSourceId, obs_module_text("Source.DefaultInstanceName"), nullptr, nullptr);
+		obs_source_t *newSrc = obs_source_create(kMixerSourceId, obs_module_text("Source.DefaultInstanceName"),
+							 nullptr, nullptr);
 		if (newSrc) {
 			obs_scene_add(scene, newSrc);
 			obs_source_release(newSrc);
@@ -632,9 +763,8 @@ void MixerDockWidget::onShowAddWindowMenu()
 	auto windows = ctrl->listOpenWindows();
 
 	// Sort alphabetically by title
-	std::sort(windows.begin(), windows.end(), [](const win::WindowEntry &a, const win::WindowEntry &b) {
-		return a.title < b.title;
-	});
+	std::sort(windows.begin(), windows.end(),
+		  [](const win::WindowEntry &a, const win::WindowEntry &b) { return a.title < b.title; });
 
 	if (windows.empty()) {
 		QAction *none = menu.addAction(QString::fromUtf8(obs_module_text("Dock.NoOpenWindows")));
@@ -716,8 +846,7 @@ void MixerDockWidget::onShowSettingsMenu()
 	menu.addSeparator();
 
 	if (!curSceneKey.empty()) {
-		const QString sceneDisplay =
-			QString::fromStdString(!curSceneName.empty() ? curSceneName : curSceneKey);
+		const QString sceneDisplay = QString::fromStdString(!curSceneName.empty() ? curSceneName : curSceneKey);
 		QAction *sceneSepAct = menu.addAction(
 			QString::fromUtf8(obs_module_text("Menu.SceneSeparateCurrent")).arg(sceneDisplay));
 		sceneSepAct->setCheckable(true);
@@ -728,14 +857,13 @@ void MixerDockWidget::onShowSettingsMenu()
 
 	const auto sceneOverrides = ctrl->listSceneOverrides();
 	if (!sceneOverrides.empty()) {
-		QMenu *overridesMenu = menu.addMenu(
-			QString::fromUtf8(obs_module_text("Menu.SceneOverridesList"))
-				.arg(static_cast<int>(sceneOverrides.size())));
+		QMenu *overridesMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Menu.SceneOverridesList"))
+							    .arg(static_cast<int>(sceneOverrides.size())));
 		for (const auto &entry : sceneOverrides) {
-			const QString label = QString::fromUtf8(obs_module_text("Menu.SceneOverrideRemoveItem"))
-						      .arg(QString::fromStdString(
-							      !entry.sceneName.empty() ? entry.sceneName
-										       : entry.sceneKey));
+			const QString label =
+				QString::fromUtf8(obs_module_text("Menu.SceneOverrideRemoveItem"))
+					.arg(QString::fromStdString(!entry.sceneName.empty() ? entry.sceneName
+											     : entry.sceneKey));
 			QAction *rmAct = overridesMenu->addAction(label);
 			const std::string targetKey = entry.sceneKey;
 			connect(rmAct, &QAction::triggered, this, [this, targetKey]() {
@@ -831,11 +959,11 @@ void MixerDockWidget::onRefreshTick()
 		}
 	}
 
-	statusCountLabel_->setText(
-		QString::fromUtf8(obs_module_text("Dock.StatusActiveCount")).arg(activeCount));
+	statusCountLabel_->setText(QString::fromUtf8(obs_module_text("Dock.StatusActiveCount")).arg(activeCount));
 
 	const float masterDb = ctrl->masterPeakDb();
 	masterVuMeter_->setLevels(masterDb, masterDb, masterDb, false);
+	updateMasterDbReadout(masterDb, true);
 }
 
 void MixerDockWidget::clearChannelWidgets()
