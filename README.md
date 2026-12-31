@@ -94,8 +94,9 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 ### Usage in OBS
 
 1. Launch OBS Studio.
-2. Open the dock: **Docks → Desktop App Audio Mixer**.
-3. Click **+ Add Source to Current Scene** (add it to other scenes using *Add Existing* so they share the same mixer instance).
+2. **Add the source to your scene (required):** in the **Sources** dock, click **+** and select **Desktop Audio (App Mixer)**. For your other scenes, add the same source via **Add Existing** so all scenes share one mixer instance.
+   > Without this source in the scene, window audio will **not** reach your stream or recording. As a shortcut, you can also click **+ Add Source to Current Scene** on the blue banner inside the mixer dock.
+3. Open the dock: **Docks → Desktop App Audio Mixer**.
 4. If OBS's default Desktop Audio is active, click **Mute It** on the yellow banner at the top of the dock to avoid echo.
 5. On any scene that needs its own custom mix, toggle **Separate** right below the search bar.
 
@@ -155,8 +156,9 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 ### Как пользоваться в OBS
 
 1. Запустите OBS Studio.
-2. Откройте док-панель: **Док-панели → Микшер окон (Рабочий стол)**.
-3. Нажмите в доке кнопку **«+ Добавить источник в текущую сцену»** (в остальные сцены добавляйте его через *«Добавить существующий»*, чтобы настройки синхронизировались между сценами).
+2. **Обязательно добавьте источник в сцену:** в док-панели **«Источники»** нажмите **«+»** и выберите **«Рабочий стол (Микшер окон)»**. В остальные сцены добавляйте этот же источник через **«Добавить существующий»**, чтобы настройки синхронизировались между сценами.
+   > Без этого источника в сцене звук окон **не попадёт** в стрим и запись. Для быстрого добавления можно также нажать **«+ Добавить источник в текущую сцену»** на синей плашке в доке микшера.
+3. Откройте док-панель: **Док-панели → Микшер окон (Рабочий стол)**.
 4. Если включён стандартный «Аудио рабочего стола», нажмите **«Замьютить»** на жёлтой плашке вверху дока.
 5. Для сцены, которой нужны отдельные уровни звука, нажмите **«Отдельно»** под строкой поиска.
 
