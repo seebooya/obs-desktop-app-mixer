@@ -1,21 +1,29 @@
 @echo off
 chcp 65001 >nul
-title seebooya's mixer for OBS — Удаление
+title seebooya's mixer for OBS
 mode con: cols=84 lines=28 2>nul
 color 0B
 cls
 
 set "SELF_BAT=%~f0"
 set "SELF_DIR=%~dp0"
+set "INSTALLER_LANG="
+if /i "%~1"=="--en" set "INSTALLER_LANG=en"
+if /i "%~1"=="--ru" set "INSTALLER_LANG=ru"
+
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo.
     echo   +----------------------------------------------------------------------------+
     echo   ^|                          seebooya's mixer for OBS                          ^|
     echo   +----------------------------------------------------------------------------+
-    echo   ^|  Запрос прав Администратора для удаления плагина из ProgramData...         ^|
+    echo   ^|  Requesting Administrator privileges... / Запрос прав Администратора...    ^|
     echo   +----------------------------------------------------------------------------+
-    powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    if defined INSTALLER_LANG (
+        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -ArgumentList ('--' + $env:INSTALLER_LANG) -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    ) else (
+        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    )
     exit /b
 )
 
@@ -25,7 +33,35 @@ exit /b
 #===PS===
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Console]::Title = "seebooya's mixer for OBS - Uninstaller"
+
+$uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant()
+$isRu   = ($uiLang -eq "ru")
+if ($env:INSTALLER_LANG -eq "en") { $isRu = $false }
+if ($env:INSTALLER_LANG -eq "ru") { $isRu = $true }
+
+if ($isRu) {
+    $T = @{
+        Title     = "seebooya's mixer for OBS — Удаление"
+        Subtitle  = "Удаление плагина из OBS Studio"
+        ObsWarn   = "OBS Studio запущен! Закройте OBS и нажмите [Enter] (или [Q] — выход)."
+        Removed   = "Удалена папка: "
+        DoneMsg   = "seebooya's mixer for OBS успешно удалён из OBS Studio."
+        NotFound  = "Плагин не установлен (папка не найдена)."
+        PressExit = "Нажмите любую клавишу для выхода..."
+    }
+} else {
+    $T = @{
+        Title     = "seebooya's mixer for OBS - Uninstaller"
+        Subtitle  = "Remove plugin from OBS Studio"
+        ObsWarn   = "OBS Studio is running! Close OBS and press [Enter] (or [Q] to exit)."
+        Removed   = "Removed folder: "
+        DoneMsg   = "seebooya's mixer for OBS was removed from OBS Studio."
+        NotFound  = "Plugin is not installed (folder not found)."
+        PressExit = "Press any key to exit..."
+    }
+}
+
+[Console]::Title = $T.Title
 
 $pluginName = "obs-desktop-app-mixer"
 $dst = Join-Path $env:ProgramData "obs-studio\plugins\$pluginName"
@@ -66,7 +102,7 @@ function Show-Banner {
     Write-BoxCenter "▀▄▄▀ █▄▄▀ ▄▄▄▀    █   █ ▄█▄ ▄▀ ▀▄ █▄▄▄ █ ▀▄" "DarkCyan" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-BoxCenter "░▒▓█   seebooya's mixer for OBS   █▓▒░" "White" "Cyan"
-    Write-BoxCenter "Удаление плагина из OBS Studio" "Gray" "Cyan"
+    Write-BoxCenter $T.Subtitle "Gray" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-MidBorder "DarkCyan"
 }
@@ -74,7 +110,7 @@ function Show-Banner {
 try {
     Show-Banner
     while (Get-Process -Name "obs64","obs32" -ErrorAction SilentlyContinue) {
-        Write-BoxStatus "[WARN]" "Yellow" "OBS Studio запущен! Закройте OBS и нажмите [Enter] (или [Q] — выход)." "Yellow"
+        Write-BoxStatus "[WARN]" "Yellow" $T.ObsWarn "Yellow"
         Write-BotBorder
         $key = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
         if ($key.Character -eq 'q' -or $key.Character -eq 'Q' -or $key.VirtualKeyCode -eq 27) { return }
@@ -83,12 +119,12 @@ try {
 
     if (Test-Path -LiteralPath $dst) {
         Remove-Item -LiteralPath $dst -Recurse -Force
-        Write-BoxStatus "[ OK ]" "Green" ("Удалена папка: " + $dst) "Gray"
+        Write-BoxStatus "[ OK ]" "Green" ($T.Removed + $dst) "Gray"
         Write-MidBorder "Green"
-        Write-BoxCenter "seebooya's mixer for OBS успешно удалён из OBS Studio." "Green" "Green"
+        Write-BoxCenter $T.DoneMsg "Green" "Green"
         Write-BotBorder "Green"
     } else {
-        Write-BoxStatus "[INFO]" "Cyan" "Плагин не установлен (папка не найдена)." "Gray"
+        Write-BoxStatus "[INFO]" "Cyan" $T.NotFound "Gray"
         Write-BotBorder
     }
 } catch {
@@ -97,5 +133,5 @@ try {
 }
 
 Write-Host ""
-Write-Host "  Нажмите любую клавишу для выхода..." -ForegroundColor DarkGray
+Write-Host ("  " + $T.PressExit) -ForegroundColor DarkGray
 try { $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown") } catch { Read-Host | Out-Null }

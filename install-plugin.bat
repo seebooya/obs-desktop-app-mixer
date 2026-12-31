@@ -5,20 +5,39 @@ mode con: cols=84 lines=36 2>nul
 color 0B
 cls
 
-:: Автоматический запрос прав Администратора (нужны для записи в C:\ProgramData\obs-studio\plugins)
 set "SELF_BAT=%~f0"
 set "SELF_DIR=%~dp0"
-set "USER_INPUT_FILE=%~1"
+set "USER_INPUT_FILE="
+set "INSTALLER_LANG="
+
+:parse_args
+if "%~1"=="" goto after_args
+if /i "%~1"=="--en" ( set "INSTALLER_LANG=en" & shift & goto parse_args )
+if /i "%~1"=="--ru" ( set "INSTALLER_LANG=ru" & shift & goto parse_args )
+if not defined USER_INPUT_FILE set "USER_INPUT_FILE=%~1"
+shift
+goto parse_args
+:after_args
+
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo.
     echo   +----------------------------------------------------------------------------+
     echo   ^|                          seebooya's mixer for OBS                          ^|
     echo   +----------------------------------------------------------------------------+
-    echo   ^|  Запрос прав Администратора для установки плагина в ProgramData...         ^|
+    echo   ^|  Requesting Administrator privileges... / Запрос прав Администратора...    ^|
     echo   +----------------------------------------------------------------------------+
+    set "ELEV_ARGS="
+    if defined INSTALLER_LANG set "ELEV_ARGS=--%INSTALLER_LANG%"
     if defined USER_INPUT_FILE (
-        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -ArgumentList ('\"' + $env:USER_INPUT_FILE + '\"') -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+        if defined ELEV_ARGS (
+            set "ELEV_ARGS=%ELEV_ARGS% \"%USER_INPUT_FILE%\""
+        ) else (
+            set "ELEV_ARGS=\"%USER_INPUT_FILE%\""
+        )
+    )
+    if defined ELEV_ARGS (
+        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -ArgumentList $env:ELEV_ARGS -WorkingDirectory $env:SELF_DIR -Verb RunAs"
     ) else (
         powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -WorkingDirectory $env:SELF_DIR -Verb RunAs"
     )
@@ -33,8 +52,124 @@ exit /b
 $ErrorActionPreference = "Stop"
 $ProgressPreference    = "SilentlyContinue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Console]::Title = "seebooya's mixer for OBS - Auto Installer"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant()
+$isRu   = ($uiLang -eq "ru")
+if ($env:INSTALLER_LANG -eq "en") { $isRu = $false }
+if ($env:INSTALLER_LANG -eq "ru") { $isRu = $true }
+
+if ($isRu) {
+    $T = @{
+        WindowTitle   = "seebooya's mixer for OBS — Автоустановщик"
+        Subtitle      = "Автоустановщик плагина с GitHub  |  OBS Studio (Windows x64)"
+        RepoLabel     = "Репозиторий: "
+        TargetLabel   = "Цель:        "
+        Step1         = "Шаг 1/4: Проверка OBS Studio"
+        Step1Retry    = "Шаг 1/4: Повторная проверка OBS Studio"
+        ObsRunning    = "OBS Studio сейчас запущен! Закройте OBS перед установкой."
+        ObsWaitPrompt = "Закройте OBS Studio и нажмите [Enter] (или [Q] для отмены)..."
+        Cancelled     = "Установка отменена пользователем."
+        ObsClosedOk   = "OBS Studio не запущен — можно устанавливать."
+        Step2         = "Шаг 2/4: Получение файлов плагина"
+        Step2GitHub   = "Шаг 2/4: Загрузка последнего релиза с GitHub"
+        Step2Check    = "Шаг 2/4: Проверка выбранного файла"
+        SelectedFile  = "Выбран файл: "
+        LocalDllOk    = "Найден локальный файл плагина рядом со скриптом."
+        LocalZipOk    = "Найден локальный архив: "
+        Downloading   = "Скачиваю релиз {0} ({1})..."
+        DownloadDll   = "Скачиваю модуль {0} ({1})..."
+        DownloadedOk  = "Загружен релиз {0} с GitHub."
+        NoAssetsErr   = "В последнем релизе на GitHub не найдены файлы плагина (.zip / .dll)."
+        GhFailWarn    = "Не удалось скачать с GitHub (нет сети или недоступен API)."
+        Details       = "Детали: "
+        Opt1          = "[1] Выбрать локальный файл (.dll или .zip) через проводник"
+        Opt2          = "[2] Ввести путь к файлу вручную"
+        Opt3          = "[3] Запустить локальную сборку (build-and-install.bat)"
+        OptQ          = "[Q] Выход"
+        ChoosePrompt  = "Выберите действие: "
+        PathPrompt    = "Введите путь к .dll или .zip файлу"
+        FileDialog    = "Выберите obs-desktop-app-mixer.dll или архив релиза (.zip)"
+        FileFilter    = "Файлы плагина (*.dll;*.zip)|*.dll;*.zip|DLL модуль (*.dll)|*.dll|Архив релиза (*.zip)|*.zip|Все файлы (*.*)|*.*"
+        FileNotFound  = "Указанный файл не найден: "
+        Step3Extract  = "Шаг 3/4: Распаковка архива"
+        Extracting    = "Распаковка: "
+        ZipNoDllErr   = "В архиве не найден файл "
+        BadExtErr     = "Неподдерживаемый формат файла ({0}). Нужен .dll или .zip."
+        DllMissing    = "Файл {0}.dll не найден."
+        ModuleReady   = "Модуль готов: {0} ({1} КБ)"
+        Step3Install  = "Шаг 3/4: Установка в OBS Studio"
+        DllCopied     = "Установлен DLL -> bin\64bit\{0}.dll"
+        LocalesOk     = "Установлены локализации: {0} файл(а) (EN / RU)"
+        FetchingLoc   = "Загружаю локализации (EN / RU) с GitHub..."
+        FetchedLocOk  = "Загружены локализации с GitHub: {0} файл(а) (EN / RU)"
+        NoLocalesWarn = "Файлы локализации (*.ini) не найдены — проверьте подключение к сети."
+        Step4Done     = "Шаг 4/4: Установка завершена!"
+        SuccessTitle  = "■  seebooya's mixer for OBS{0} успешно установлен!  ■"
+        HowToTitle    = "Как открыть в OBS Studio:"
+        HowTo1        = "  1. Запустите OBS Studio"
+        HowTo2        = "  2. Откройте: Док-панели -> Микшер окон (Рабочий стол)"
+        HowTo3        = "  3. Добавьте источник «Рабочий стол (Микшер окон)» в сцену"
+        ErrHeader     = "Произошла ошибка при установке:"
+        PressExit     = "Нажмите любую клавишу для выхода..."
+    }
+} else {
+    $T = @{
+        WindowTitle   = "seebooya's mixer for OBS - Auto Installer"
+        Subtitle      = "1-Click GitHub Auto-Installer  |  OBS Studio (Windows x64)"
+        RepoLabel     = "Repository:  "
+        TargetLabel   = "Install to:  "
+        Step1         = "Step 1/4: Checking OBS Studio"
+        Step1Retry    = "Step 1/4: Re-checking OBS Studio"
+        ObsRunning    = "OBS Studio is currently running! Please close OBS first."
+        ObsWaitPrompt = "Close OBS Studio and press [Enter] (or [Q] to cancel)..."
+        Cancelled     = "Installation cancelled by user."
+        ObsClosedOk   = "OBS Studio is closed — ready to install."
+        Step2         = "Step 2/4: Locating files"
+        Step2GitHub   = "Step 2/4: Fetching from GitHub"
+        Step2Check    = "Step 2/4: Checking file"
+        SelectedFile  = "Selected file: "
+        LocalDllOk    = "Found local plugin DLL next to installer."
+        LocalZipOk    = "Found local archive: "
+        Downloading   = "Downloading release {0} ({1})..."
+        DownloadDll   = "Downloading module {0} ({1})..."
+        DownloadedOk  = "Downloaded release {0} from GitHub."
+        NoAssetsErr   = "No plugin assets (.zip / .dll) found in the latest GitHub release."
+        GhFailWarn    = "Could not download from GitHub (offline or API unavailable)."
+        Details       = "Details: "
+        Opt1          = "[1] Browse for a local file (.dll or .zip)"
+        Opt2          = "[2] Enter file path manually"
+        Opt3          = "[3] Run local build from source (build-and-install.bat)"
+        OptQ          = "[Q] Exit"
+        ChoosePrompt  = "Select an option: "
+        PathPrompt    = "Enter path to .dll or .zip file"
+        FileDialog    = "Select obs-desktop-app-mixer.dll or release archive (.zip)"
+        FileFilter    = "Plugin files (*.dll;*.zip)|*.dll;*.zip|DLL module (*.dll)|*.dll|Release archive (*.zip)|*.zip|All files (*.*)|*.*"
+        FileNotFound  = "File not found: "
+        Step3Extract  = "Step 3/4: Extracting archive"
+        Extracting    = "Extracting: "
+        ZipNoDllErr   = "Archive does not contain "
+        BadExtErr     = "Unsupported file type ({0}). Expected .dll or .zip."
+        DllMissing    = "File {0}.dll was not found."
+        ModuleReady   = "Module ready: {0} ({1} KB)"
+        Step3Install  = "Step 3/4: Installing to OBS"
+        DllCopied     = "Installed DLL -> bin\64bit\{0}.dll"
+        LocalesOk     = "Installed locales: {0} file(s) (EN / RU)"
+        FetchingLoc   = "Downloading locales (EN / RU) from GitHub..."
+        FetchedLocOk  = "Downloaded locales from GitHub: {0} file(s) (EN / RU)"
+        NoLocalesWarn = "Locale files (*.ini) not found — check internet connection."
+        Step4Done     = "Step 4/4: Install complete!"
+        SuccessTitle  = "■  seebooya's mixer for OBS{0} installed successfully!  ■"
+        HowToTitle    = "How to open in OBS Studio:"
+        HowTo1        = "  1. Launch OBS Studio"
+        HowTo2        = "  2. Open: Docks -> Desktop App Audio Mixer"
+        HowTo3        = "  3. Click '+ Add Source to Current Scene'"
+        ErrHeader     = "An error occurred during installation:"
+        PressExit     = "Press any key to exit..."
+    }
+}
+
+[Console]::Title = $T.WindowTitle
 
 $pluginName  = "obs-desktop-app-mixer"
 $repoSlug    = "seebooya/obs-desktop-app-mixer"
@@ -125,7 +260,7 @@ function Write-ProgressLine([int]$percent, [string]$label) {
     Write-Host ([char]0x2551) -ForegroundColor DarkCyan
 }
 
-function Show-Banner([string]$subtitle = "Автоустановщик плагина с GitHub  |  OBS Studio (Windows x64)") {
+function Show-Banner {
     Clear-Host
     Write-Host ""
     Write-TopBorder "Cyan"
@@ -135,14 +270,14 @@ function Show-Banner([string]$subtitle = "Автоустановщик плаг�
     Write-BoxCenter "▀▄▄▀ █▄▄▀ ▄▄▄▀    █   █ ▄█▄ ▄▀ ▀▄ █▄▄▄ █ ▀▄" "DarkCyan" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-BoxCenter "░▒▓█   seebooya's mixer for OBS   █▓▒░" "White" "Cyan"
-    Write-BoxCenter $subtitle "Gray" "Cyan"
+    Write-BoxCenter $T.Subtitle "Gray" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-MidBorder "DarkCyan"
 }
 
 function Wait-ExitKey {
     Write-Host ""
-    Write-Host "  Нажмите любую клавишу для выхода..." -ForegroundColor DarkGray
+    Write-Host ("  " + $T.PressExit) -ForegroundColor DarkGray
     try {
         $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
     } catch {
@@ -178,8 +313,8 @@ function Pick-ExistingFileDialog {
     try {
         Add-Type -AssemblyName System.Windows.Forms | Out-Null
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Title  = "Выберите obs-desktop-app-mixer.dll или архив релиза (.zip)"
-        $dlg.Filter = "Файлы плагина (*.dll;*.zip)|*.dll;*.zip|DLL модуль (*.dll)|*.dll|Архив релиза (*.zip)|*.zip|Все файлы (*.*)|*.*"
+        $dlg.Title  = $T.FileDialog
+        $dlg.Filter = $T.FileFilter
         $dlg.InitialDirectory = $root
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             return $dlg.FileName
@@ -200,7 +335,7 @@ function Download-LatestFromGitHub([string]$workDir) {
     }
     if ($zipAsset) {
         $outZip = Join-Path $workDir $zipAsset.name
-        Write-BoxStatus "[ .. ]" "Cyan" ("Скачиваю релиз $tagName (" + $zipAsset.name + ")...") "Cyan"
+        Write-BoxStatus "[ .. ]" "Cyan" ($T.Downloading -f $tagName, $zipAsset.name) "Cyan"
         Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $outZip -Headers $httpHeaders -TimeoutSec 90 -UseBasicParsing
         return @{ File = $outZip; Version = $tagName }
     }
@@ -208,106 +343,104 @@ function Download-LatestFromGitHub([string]$workDir) {
     $dllAsset = $release.assets | Where-Object { $_.name -like "*.dll" } | Select-Object -First 1
     if ($dllAsset) {
         $outDll = Join-Path $workDir $dllAsset.name
-        Write-BoxStatus "[ .. ]" "Cyan" ("Скачиваю модуль $tagName (" + $dllAsset.name + ")...") "Cyan"
+        Write-BoxStatus "[ .. ]" "Cyan" ($T.DownloadDll -f $tagName, $dllAsset.name) "Cyan"
         Invoke-WebRequest -Uri $dllAsset.browser_download_url -OutFile $outDll -Headers $httpHeaders -TimeoutSec 90 -UseBasicParsing
         return @{ File = $outDll; Version = $tagName }
     }
 
-    throw "В последнем релизе на GitHub не найдены файлы плагина (.zip / .dll)."
+    throw $T.NoAssetsErr
 }
 
 $tempWorkDir = $null
 
 try {
     Show-Banner
-    Write-BoxLeft ("Репозиторий: github.com/" + $repoSlug) "DarkGray"
-    Write-BoxLeft ("Цель:        " + $dst) "DarkGray"
+    Write-BoxLeft ($T.RepoLabel + "github.com/" + $repoSlug) "DarkGray"
+    Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
     Write-ThinBorder
-    Write-ProgressLine 10 "Шаг 1/4: Проверка OBS Studio"
+    Write-ProgressLine 10 $T.Step1
 
-    # Шаг 1: Проверяем, запущен ли OBS Studio
     while (Get-Process -Name "obs64","obs32" -ErrorAction SilentlyContinue) {
-        Write-BoxStatus "[WARN]" "Yellow" "OBS Studio сейчас запущен! Закройте OBS перед установкой." "Yellow"
-        Write-BoxLeft "Закройте OBS Studio и нажмите [Enter] (или [Q] для отмены)..." "Gray"
+        Write-BoxStatus "[WARN]" "Yellow" $T.ObsRunning "Yellow"
+        Write-BoxLeft $T.ObsWaitPrompt "Gray"
         Write-BotBorder
         Write-Host ""
         $key = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
         if ($key.Character -eq 'q' -or $key.Character -eq 'Q' -or $key.VirtualKeyCode -eq 27) {
-            Write-Host "  Установка отменена пользователем." -ForegroundColor Yellow
+            Write-Host ("  " + $T.Cancelled) -ForegroundColor Yellow
             return
         }
         Show-Banner
-        Write-BoxLeft ("Репозиторий: github.com/" + $repoSlug) "DarkGray"
-        Write-BoxLeft ("Цель:        " + $dst) "DarkGray"
+        Write-BoxLeft ($T.RepoLabel + "github.com/" + $repoSlug) "DarkGray"
+        Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
         Write-ThinBorder
-        Write-ProgressLine 15 "Шаг 1/4: Повторная проверка OBS Studio"
+        Write-ProgressLine 15 $T.Step1Retry
     }
-    Write-BoxStatus "[ OK ]" "Green" "OBS Studio не запущен — можно устанавливать." "Gray"
+    Write-BoxStatus "[ OK ]" "Green" $T.ObsClosedOk "Gray"
 
-    # Шаг 2: Определяем источник (drag-and-drop -> локальный файл рядом -> автоскачивание с GitHub)
-    Write-ProgressLine 30 "Шаг 2/4: Получение файлов плагина"
+    Write-ProgressLine 30 $T.Step2
 
-    $dllPath         = $null
-    $localeSrc       = $null
-    $chosen          = $null
-    $installedVer    = ""
-    $inputFile       = $env:USER_INPUT_FILE
-    $tempWorkDir     = Join-Path $env:TEMP ("seebooya-obs-mixer-" + [Guid]::NewGuid().ToString("N"))
+    $dllPath      = $null
+    $localeSrc    = $null
+    $chosen       = $null
+    $installedVer = ""
+    $inputFile    = $env:USER_INPUT_FILE
+    $tempWorkDir  = Join-Path $env:TEMP ("seebooya-obs-mixer-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tempWorkDir | Out-Null
 
     if ($inputFile -and (Test-Path -LiteralPath $inputFile)) {
         $chosen = $inputFile
-        Write-BoxStatus "[INFO]" "Cyan" ("Выбран файл: " + [System.IO.Path]::GetFileName($chosen)) "Gray"
+        Write-BoxStatus "[INFO]" "Cyan" ($T.SelectedFile + [System.IO.Path]::GetFileName($chosen)) "Gray"
     } else {
         $dllPath = Find-LocalDll $root
         if ($dllPath) {
-            Write-BoxStatus "[ OK ]" "Green" "Найден локальный файл плагина рядом со скриптом." "Gray"
+            Write-BoxStatus "[ OK ]" "Green" $T.LocalDllOk "Gray"
         } else {
             $autoZip = Find-LocalReleaseZip $root
             if ($autoZip) {
                 $chosen = $autoZip
-                Write-BoxStatus "[ OK ]" "Green" ("Найден локальный архив: " + [System.IO.Path]::GetFileName($autoZip)) "Gray"
+                Write-BoxStatus "[ OK ]" "Green" ($T.LocalZipOk + [System.IO.Path]::GetFileName($autoZip)) "Gray"
             } else {
-                # Автоматически скачиваем последний релиз с GitHub
-                Write-ProgressLine 42 "Шаг 2/4: Загрузка последнего релиза с GitHub"
+                Write-ProgressLine 42 $T.Step2GitHub
                 try {
                     $dl = Download-LatestFromGitHub $tempWorkDir
                     $chosen       = $dl.File
                     $installedVer = $dl.Version
-                    Write-BoxStatus "[ OK ]" "Green" ("Загружен релиз " + $installedVer + " с GitHub.") "Gray"
+                    Write-BoxStatus "[ OK ]" "Green" ($T.DownloadedOk -f $installedVer) "Gray"
                 } catch {
-                    Write-BoxStatus "[WARN]" "Yellow" "Не удалось скачать с GitHub (нет сети или недоступен API)." "Yellow"
-                    Write-BoxLeft ("Детали: " + $_.Exception.Message) "DarkGray"
-                    Write-BoxLeft "[1] Выбрать локальный файл (.dll или .zip) через проводник" "White"
-                    Write-BoxLeft "[2] Ввести путь к файлу вручную" "White"
+                    Write-BoxStatus "[WARN]" "Yellow" $T.GhFailWarn "Yellow"
+                    Write-BoxLeft ($T.Details + $_.Exception.Message) "DarkGray"
+                    Write-BoxLeft $T.Opt1 "White"
+                    Write-BoxLeft $T.Opt2 "White"
                     if (Test-Path -LiteralPath (Join-Path $root "build-and-install.bat")) {
-                        Write-BoxLeft "[3] Запустить локальную сборку (build-and-install.bat)" "Cyan"
+                        Write-BoxLeft $T.Opt3 "Cyan"
                     }
-                    Write-BoxLeft "[Q] Выход" "DarkGray"
+                    Write-BoxLeft $T.OptQ "DarkGray"
                     Write-BotBorder
                     Write-Host ""
-                    Write-Host "  Выберите действие: " -NoNewline -ForegroundColor Cyan
+                    Write-Host ("  " + $T.ChoosePrompt) -NoNewline -ForegroundColor Cyan
                     $ans = $Host.UI.RawUI.ReadKey("IncludeKeyDown")
                     Write-Host ""
 
                     if ($ans.Character -eq '1') {
                         $chosen = Pick-ExistingFileDialog
                     } elseif ($ans.Character -eq '2') {
-                        $rawPath = Read-Host "  Введите путь к .dll или .zip файлу"
+                        $rawPath = Read-Host ("  " + $T.PathPrompt)
                         $chosen = $rawPath.Trim('"').Trim()
                     } elseif ($ans.Character -eq '3' -and (Test-Path -LiteralPath (Join-Path $root "build-and-install.bat"))) {
-                        & cmd /c "`"$(Join-Path $root 'build-and-install.bat')`""
+                        $langFlag = if ($isRu) { "--ru" } else { "--en" }
+                        & cmd /c "`"$(Join-Path $root 'build-and-install.bat')`" $langFlag"
                         return
                     } else {
                         return
                     }
 
                     Show-Banner
-                    Write-BoxLeft ("Репозиторий: github.com/" + $repoSlug) "DarkGray"
-                    Write-BoxLeft ("Цель:        " + $dst) "DarkGray"
+                    Write-BoxLeft ($T.RepoLabel + "github.com/" + $repoSlug) "DarkGray"
+                    Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
                     Write-ThinBorder
-                    Write-BoxStatus "[ OK ]" "Green" "OBS Studio не запущен — можно устанавливать." "Gray"
-                    Write-ProgressLine 50 "Шаг 2/4: Проверка выбранного файла"
+                    Write-BoxStatus "[ OK ]" "Green" $T.ObsClosedOk "Gray"
+                    Write-ProgressLine 50 $T.Step2Check
                 }
             }
         }
@@ -315,12 +448,12 @@ try {
 
     if ($chosen) {
         if (-not (Test-Path -LiteralPath $chosen)) {
-            throw "Указанный файл не найден: $chosen"
+            throw ($T.FileNotFound + $chosen)
         }
         $ext = [System.IO.Path]::GetExtension($chosen).ToLowerInvariant()
         if ($ext -eq ".zip") {
-            Write-ProgressLine 60 "Шаг 3/4: Распаковка архива"
-            Write-BoxStatus "[ .. ]" "Cyan" ("Распаковка: " + [System.IO.Path]::GetFileName($chosen)) "Cyan"
+            Write-ProgressLine 60 $T.Step3Extract
+            Write-BoxStatus "[ .. ]" "Cyan" ($T.Extracting + [System.IO.Path]::GetFileName($chosen)) "Cyan"
             $extractDir = Join-Path $tempWorkDir "extracted"
             Expand-Archive -LiteralPath $chosen -DestinationPath $extractDir -Force
             $foundDll = Get-ChildItem -LiteralPath $extractDir -Filter "$pluginName.dll" -Recurse | Select-Object -First 1
@@ -328,7 +461,7 @@ try {
                 $foundDll = Get-ChildItem -LiteralPath $extractDir -Filter "*.dll" -Recurse | Select-Object -First 1
             }
             if (-not $foundDll) {
-                throw "В архиве не найден файл $pluginName.dll"
+                throw ($T.ZipNoDllErr + "$pluginName.dll")
             }
             $dllPath = $foundDll.FullName
             $foundLocale = Get-ChildItem -LiteralPath $extractDir -Filter "*.ini" -Recurse | Select-Object -First 1
@@ -338,12 +471,12 @@ try {
         } elseif ($ext -eq ".dll") {
             $dllPath = $chosen
         } else {
-            throw "Неподдерживаемый формат файла ($ext). Нужен .dll или .zip."
+            throw ($T.BadExtErr -f $ext)
         }
     }
 
     if (-not $dllPath -or -not (Test-Path -LiteralPath $dllPath)) {
-        Write-BoxStatus "[FAIL]" "Red" "Файл $pluginName.dll не найден." "Red"
+        Write-BoxStatus "[FAIL]" "Red" ($T.DllMissing -f $pluginName) "Red"
         Write-BotBorder
         Wait-ExitKey
         return
@@ -366,17 +499,16 @@ try {
 
     $dllInfo = Get-Item -LiteralPath $dllPath
     $dllSizeKb = [math]::Round($dllInfo.Length / 1KB, 1)
-    Write-BoxStatus "[ OK ]" "Green" ("Модуль готов: " + $dllInfo.Name + " ($dllSizeKb КБ)") "Gray"
+    Write-BoxStatus "[ OK ]" "Green" ($T.ModuleReady -f $dllInfo.Name, $dllSizeKb) "Gray"
 
-    # Шаг 3: Копирование DLL и локализации в папку плагинов OBS
-    Write-ProgressLine 80 "Шаг 3/4: Установка в OBS Studio"
+    Write-ProgressLine 80 $T.Step3Install
     $dstBin    = Join-Path $dst "bin\64bit"
     $dstLocale = Join-Path $dst "data\locale"
     New-Item -ItemType Directory -Force -Path $dstBin, $dstLocale | Out-Null
 
     $dstDll = Join-Path $dstBin "$pluginName.dll"
     Copy-Item -LiteralPath $dllPath -Destination $dstDll -Force
-    Write-BoxStatus "[ OK ]" "Green" "Установлен DLL -> bin\64bit\$pluginName.dll" "Gray"
+    Write-BoxStatus "[ OK ]" "Green" ($T.DllCopied -f $pluginName) "Gray"
 
     $localeCount = 0
     if ($localeSrc -and (Test-Path -LiteralPath $localeSrc)) {
@@ -385,9 +517,9 @@ try {
             Copy-Item -LiteralPath $f.FullName -Destination $dstLocale -Force
             $localeCount++
         }
-        Write-BoxStatus "[ OK ]" "Green" ("Установлены локализации: $localeCount файл(а) (EN / RU)") "Gray"
+        Write-BoxStatus "[ OK ]" "Green" ($T.LocalesOk -f $localeCount) "Gray"
     } else {
-        Write-BoxStatus "[ .. ]" "Cyan" "Загружаю локализации (EN / RU) с GitHub..." "Cyan"
+        Write-BoxStatus "[ .. ]" "Cyan" $T.FetchingLoc "Cyan"
         foreach ($locFile in @("ru-RU.ini", "en-US.ini")) {
             try {
                 Invoke-WebRequest -Uri "$rawLocale/$locFile" -OutFile (Join-Path $dstLocale $locFile) -Headers $httpHeaders -TimeoutSec 15 -UseBasicParsing
@@ -397,28 +529,27 @@ try {
             }
         }
         if ($localeCount -gt 0) {
-            Write-BoxStatus "[ OK ]" "Green" ("Загружены локализации с GitHub: $localeCount файл(а) (EN / RU)") "Gray"
+            Write-BoxStatus "[ OK ]" "Green" ($T.FetchedLocOk -f $localeCount) "Gray"
         } else {
-            Write-BoxStatus "[WARN]" "Yellow" "Файлы локализации (*.ini) не найдены — проверьте подключение к сети." "Yellow"
+            Write-BoxStatus "[WARN]" "Yellow" $T.NoLocalesWarn "Yellow"
         }
     }
 
-    # Шаг 4: Итог
     $verLabel = if ($installedVer) { " ($installedVer)" } else { "" }
-    Write-ProgressLine 100 "Шаг 4/4: Установка завершена!"
+    Write-ProgressLine 100 $T.Step4Done
     Write-MidBorder "Green"
     Write-BoxCenter "" "Green" "Green"
-    Write-BoxCenter ("■  seebooya's mixer for OBS" + $verLabel + " успешно установлен!  ■") "Green" "Green"
+    Write-BoxCenter ($T.SuccessTitle -f $verLabel) "Green" "Green"
     Write-BoxCenter "" "Green" "Green"
-    Write-BoxLeft "Как открыть в OBS Studio:" "White" "Green"
-    Write-BoxLeft "  1. Запустите OBS Studio" "Gray" "Green"
-    Write-BoxLeft "  2. Откройте: Док-панели -> Микшер окон (Рабочий стол)" "Gray" "Green"
-    Write-BoxLeft "  3. Добавьте источник «Рабочий стол (Микшер окон)» в сцену" "Gray" "Green"
+    Write-BoxLeft $T.HowToTitle "White" "Green"
+    Write-BoxLeft $T.HowTo1 "Gray" "Green"
+    Write-BoxLeft $T.HowTo2 "Gray" "Green"
+    Write-BoxLeft $T.HowTo3 "Gray" "Green"
     Write-BoxCenter "" "Green" "Green"
     Write-BotBorder "Green"
 } catch {
     Write-ThinBorder "Red"
-    Write-BoxStatus "[FAIL]" "Red" "Произошла ошибка при установке:" "Red"
+    Write-BoxStatus "[FAIL]" "Red" $T.ErrHeader "Red"
     Write-BoxLeft $_.Exception.Message "Yellow"
     Write-BotBorder "Red"
 } finally {

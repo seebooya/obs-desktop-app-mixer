@@ -1,22 +1,29 @@
 @echo off
 chcp 65001 >nul
-title seebooya's mixer for OBS — Локальная сборка
+title seebooya's mixer for OBS
 mode con: cols=84 lines=36 2>nul
 color 0B
 cls
 
-:: Автоматический запрос прав Администратора (нужны для установки компонентов и записи в ProgramData)
 set "SELF_BAT=%~f0"
 set "SELF_DIR=%~dp0"
+set "INSTALLER_LANG="
+if /i "%~1"=="--en" set "INSTALLER_LANG=en"
+if /i "%~1"=="--ru" set "INSTALLER_LANG=ru"
+
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo.
     echo   +----------------------------------------------------------------------------+
     echo   ^|                          seebooya's mixer for OBS                          ^|
     echo   +----------------------------------------------------------------------------+
-    echo   ^|  Запрос прав Администратора для сборки и установки плагина...              ^|
+    echo   ^|  Requesting Administrator privileges... / Запрос прав Администратора...    ^|
     echo   +----------------------------------------------------------------------------+
-    powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    if defined INSTALLER_LANG (
+        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -ArgumentList ('--' + $env:INSTALLER_LANG) -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    ) else (
+        powershell -NoProfile -Command "Start-Process -FilePath $env:SELF_BAT -WorkingDirectory $env:SELF_DIR -Verb RunAs"
+    )
     exit /b
 )
 
@@ -27,7 +34,103 @@ exit /b
 #===PS===
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Console]::Title = "seebooya's mixer for OBS - Local Build & Install"
+
+$uiLang = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant()
+$isRu   = ($uiLang -eq "ru")
+if ($env:INSTALLER_LANG -eq "en") { $isRu = $false }
+if ($env:INSTALLER_LANG -eq "ru") { $isRu = $true }
+
+if ($isRu) {
+    $T = @{
+        WindowTitle    = "seebooya's mixer for OBS — Локальная сборка"
+        Subtitle       = "Локальная сборка из исходников + автоподгрузка зависимостей"
+        ProjectLabel   = "Проект: "
+        TargetLabel    = "Цель:   "
+        NoCMakeLists   = "CMakeLists.txt не найден в папке проекта!"
+        RunFromRoot    = "Запустите build-and-install.bat из корневой папки исходников."
+        Step1          = "Шаг 1/5: Проверка компилятора VS 2022 C++"
+        VsMissing      = "VS 2022 C++ Build Tools не найдены — устанавливаю через winget..."
+        VsManualErr    = "Установите Visual Studio 2022 Build Tools (Desktop C++) вручную: https://visualstudio.microsoft.com/downloads/"
+        VsRetryErr     = "Не удалось обнаружить Visual Studio 2022 C++ после установки. Перезапустите скрипт."
+        VsFound        = "Найден компилятор Visual Studio 2022 (C++ x64)."
+        Step2          = "Шаг 2/5: Проверка CMake 3.28+"
+        CmakeMissing   = "CMake не найден — устанавливаю Kitware.CMake через winget..."
+        CmakeManualErr = "Установите CMake 3.28+ вручную: https://cmake.org/download/"
+        CmakeRetryErr  = "CMake установлен, но не найден в PATH. Перезапустите скрипт."
+        FoundPrefix    = "Найден: "
+        Step3          = "Шаг 3/5: Загрузка OBS SDK / Qt6 и CMake"
+        CmakeConfigMsg = "Подтягиваю OBS SDK, Qt6, obs-deps и конфигурирую проект..."
+        CmakeConfigErr = "Ошибка конфигурации CMake (код {0})"
+        ToolsReady     = "Visual Studio 2022 (C++ x64) и CMake готовы."
+        DepsReady      = "Зависимости OBS Studio 31.1.1 / Qt6 / obs-deps загружены."
+        Step4          = "Шаг 4/5: Компиляция плагина и тесты"
+        BuildingMsg    = "Собираю obs-desktop-app-mixer.dll (RelWithDebInfo)..."
+        BuildErr       = "Ошибка сборки CMake (код {0})"
+        TestsErr       = "Юнит-тесты аудио-ядра завершились с ошибкой (код {0})"
+        DllNotBuiltErr = "После сборки не найден файл "
+        AllDepsOk      = "Компоненты (VS 2022 C++, CMake, OBS SDK, Qt6) готовы."
+        BuildTestsOk   = "Плагин собран и юнит-тесты аудио-ядра пройдены."
+        Step5          = "Шаг 5/5: Установка плагина в OBS Studio"
+        Step5Retry     = "Шаг 5/5: Повторная проверка OBS Studio"
+        ObsRunning     = "OBS Studio запущен! Закройте OBS для завершения установки."
+        ObsWaitPrompt  = "Закройте OBS Studio и нажмите [Enter] (или [Q] чтобы пропустить)..."
+        InstallSkipped = "Сборка готова, установка в ProgramData пропущена."
+        DllCopied      = "Скопирован DLL -> bin\64bit\{0}.dll"
+        LocalesCopied  = "Скопированы локализации (EN / RU)."
+        DoneLabel      = "Готово! Сборка и установка завершены"
+        SuccessTitle   = "■  seebooya's mixer for OBS собран и установлен!  ■"
+        ReleaseSaved   = "Готовые релизные файлы также сохранены в папке: release\"
+        OpenHint       = "Запустите OBS -> Док-панели -> Микшер окон (Рабочий стол)"
+        ErrHeader      = "Ошибка во время сборки/установки:"
+        PressExit      = "Нажмите любую клавишу для выхода..."
+    }
+} else {
+    $T = @{
+        WindowTitle    = "seebooya's mixer for OBS - Local Build & Install"
+        Subtitle       = "1-Click Local Source Build + Auto-Dependency Setup"
+        ProjectLabel   = "Project: "
+        TargetLabel    = "Target:  "
+        NoCMakeLists   = "CMakeLists.txt not found in this directory!"
+        RunFromRoot    = "Run build-and-install.bat from the repository root folder."
+        Step1          = "Step 1/5: Checking VS 2022 C++"
+        VsMissing      = "VS 2022 C++ Build Tools not found — installing via winget..."
+        VsManualErr    = "Please install Visual Studio 2022 Build Tools (Desktop C++): https://visualstudio.microsoft.com/downloads/"
+        VsRetryErr     = "Visual Studio 2022 C++ was not detected after install. Please re-run this script."
+        VsFound        = "Found Visual Studio 2022 compiler (C++ x64)."
+        Step2          = "Step 2/5: Checking CMake 3.28+"
+        CmakeMissing   = "CMake not found — installing Kitware.CMake via winget..."
+        CmakeManualErr = "Please install CMake 3.28+ manually: https://cmake.org/download/"
+        CmakeRetryErr  = "CMake installed, but not yet in PATH. Please re-run this script."
+        FoundPrefix    = "Found: "
+        Step3          = "Step 3/5: Fetching OBS SDK/Qt6"
+        CmakeConfigMsg = "Downloading OBS SDK, Qt6, obs-deps and configuring CMake..."
+        CmakeConfigErr = "CMake configuration failed (exit code {0})"
+        ToolsReady     = "Visual Studio 2022 (C++ x64) and CMake are ready."
+        DepsReady      = "OBS Studio 31.1.1 / Qt6 / obs-deps dependencies ready."
+        Step4          = "Step 4/5: Building & tests"
+        BuildingMsg    = "Compiling obs-desktop-app-mixer.dll (RelWithDebInfo)..."
+        BuildErr       = "CMake build failed (exit code {0})"
+        TestsErr       = "Core audio unit tests failed (exit code {0})"
+        DllNotBuiltErr = "Built DLL not found: "
+        AllDepsOk      = "Toolchain & SDKs (VS 2022 C++, CMake, OBS SDK, Qt6) ready."
+        BuildTestsOk   = "Plugin built and core audio unit tests passed."
+        Step5          = "Step 5/5: Installing to OBS"
+        Step5Retry     = "Step 5/5: Re-checking OBS"
+        ObsRunning     = "OBS Studio is running! Close OBS to finish installation."
+        ObsWaitPrompt  = "Close OBS Studio and press [Enter] (or [Q] to skip install)..."
+        InstallSkipped = "Build complete; installation to ProgramData was skipped."
+        DllCopied      = "Installed DLL -> bin\64bit\{0}.dll"
+        LocalesCopied  = "Installed locales (EN / RU)."
+        DoneLabel      = "Done! Build & install complete"
+        SuccessTitle   = "■  seebooya's mixer for OBS built and installed!  ■"
+        ReleaseSaved   = "Release bundle also saved to folder: release\"
+        OpenHint       = "Launch OBS -> Docks -> Desktop App Audio Mixer"
+        ErrHeader      = "Build/installation failed:"
+        PressExit      = "Press any key to exit..."
+    }
+}
+
+[Console]::Title = $T.WindowTitle
 
 $pluginName = "obs-desktop-app-mixer"
 $root = $env:PLUGIN_ROOT.TrimEnd("\")
@@ -123,14 +226,14 @@ function Show-Banner {
     Write-BoxCenter "▀▄▄▀ █▄▄▀ ▄▄▄▀    █   █ ▄█▄ ▄▀ ▀▄ █▄▄▄ █ ▀▄" "DarkCyan" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-BoxCenter "░▒▓█   seebooya's mixer for OBS   █▓▒░" "White" "Cyan"
-    Write-BoxCenter "Локальная сборка из исходников + автоподгрузка зависимостей" "Gray" "Cyan"
+    Write-BoxCenter $T.Subtitle "Gray" "Cyan"
     Write-BoxCenter "" "White" "Cyan"
     Write-MidBorder "DarkCyan"
 }
 
 function Wait-ExitKey {
     Write-Host ""
-    Write-Host "  Нажмите любую клавишу для выхода..." -ForegroundColor DarkGray
+    Write-Host ("  " + $T.PressExit) -ForegroundColor DarkGray
     try {
         $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
     } catch {
@@ -177,67 +280,64 @@ function Find-CMakeExe([string]$vsPath) {
 
 try {
     Show-Banner
-    Write-BoxLeft ("Проект: " + $root) "DarkGray"
-    Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+    Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+    Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
     Write-ThinBorder
 
     if (-not (Test-Path -LiteralPath (Join-Path $root "CMakeLists.txt"))) {
-        Write-BoxStatus "[FAIL]" "Red" "CMakeLists.txt не найден в папке проекта!" "Red"
-        Write-BoxLeft "Запустите build-and-install.bat из корневой папки исходников." "Yellow"
+        Write-BoxStatus "[FAIL]" "Red" $T.NoCMakeLists "Red"
+        Write-BoxLeft $T.RunFromRoot "Yellow"
         Write-BotBorder
         Wait-ExitKey
         return
     }
 
-    # Шаг 1/5: Проверка и автоустановка Visual Studio 2022 C++ Build Tools
-    Write-ProgressLine 10 "Шаг 1/5: Проверка компилятора VS 2022 C++"
+    Write-ProgressLine 10 $T.Step1
     $vsPath = Find-Vs2022WithCpp
     if (-not $vsPath) {
-        Write-BoxStatus "[ .. ]" "Yellow" "VS 2022 C++ Build Tools не найдены — устанавливаю через winget..." "Yellow"
+        Write-BoxStatus "[ .. ]" "Yellow" $T.VsMissing "Yellow"
         Write-BotBorder
         Write-Host ""
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            throw "Установите Visual Studio 2022 Build Tools (Desktop C++) вручную: https://visualstudio.microsoft.com/downloads/"
+            throw $T.VsManualErr
         }
         & winget install -e --id Microsoft.VisualStudio.2022.BuildTools --accept-package-agreements --accept-source-agreements --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
         $vsPath = Find-Vs2022WithCpp
         if (-not $vsPath) {
-            throw "Не удалось автоматически обнаружить Visual Studio 2022 C++ после установки. Перезапустите скрипт."
+            throw $T.VsRetryErr
         }
         Show-Banner
-        Write-BoxLeft ("Проект: " + $root) "DarkGray"
-        Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+        Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+        Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
         Write-ThinBorder
     }
-    Write-BoxStatus "[ OK ]" "Green" "Найден компилятор Visual Studio 2022 (C++ x64)." "Gray"
+    Write-BoxStatus "[ OK ]" "Green" $T.VsFound "Gray"
 
-    # Шаг 2/5: Проверка и автоустановка CMake
-    Write-ProgressLine 25 "Шаг 2/5: Проверка CMake 3.28+"
+    Write-ProgressLine 25 $T.Step2
     $cmakeExe = Find-CMakeExe $vsPath
     if (-not $cmakeExe) {
-        Write-BoxStatus "[ .. ]" "Yellow" "CMake не найден — устанавливаю Kitware.CMake через winget..." "Yellow"
+        Write-BoxStatus "[ .. ]" "Yellow" $T.CmakeMissing "Yellow"
         Write-BotBorder
         Write-Host ""
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            throw "Установите CMake 3.28+ вручную: https://cmake.org/download/"
+            throw $T.CmakeManualErr
         }
         & winget install -e --id Kitware.CMake --accept-package-agreements --accept-source-agreements
         $cmakeExe = Find-CMakeExe $vsPath
         if (-not $cmakeExe) {
-            throw "CMake установлен, но не найден в PATH. Перезапустите скрипт."
+            throw $T.CmakeRetryErr
         }
         Show-Banner
-        Write-BoxLeft ("Проект: " + $root) "DarkGray"
-        Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+        Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+        Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
         Write-ThinBorder
-        Write-BoxStatus "[ OK ]" "Green" "Найден компилятор Visual Studio 2022 (C++ x64)." "Gray"
+        Write-BoxStatus "[ OK ]" "Green" $T.VsFound "Gray"
     }
     $cmakeVerLine = (& $cmakeExe --version | Select-Object -First 1)
-    Write-BoxStatus "[ OK ]" "Green" ("Найден: " + $cmakeVerLine) "Gray"
+    Write-BoxStatus "[ OK ]" "Green" ($T.FoundPrefix + $cmakeVerLine) "Gray"
 
-    # Шаг 3/5: Подгрузка зависимостей (OBS SDK 31.1.1, Qt6, obs-deps) и конфигурация CMake
-    Write-ProgressLine 45 "Шаг 3/5: Загрузка OBS SDK / Qt6 и CMake"
-    Write-BoxStatus "[ .. ]" "Cyan" "Подтягиваю OBS SDK, Qt6, obs-deps и конфигурирую проект..." "Cyan"
+    Write-ProgressLine 45 $T.Step3
+    Write-BoxStatus "[ .. ]" "Cyan" $T.CmakeConfigMsg "Cyan"
     Write-BotBorder
     Write-Host ""
 
@@ -254,27 +354,26 @@ try {
         }
 
         & $cmakeExe --preset windows-x64 -DBUILD_CORE_TESTS=ON
-        if ($LASTEXITCODE -ne 0) { throw "Ошибка конфигурации CMake (код $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw ($T.CmakeConfigErr -f $LASTEXITCODE) }
 
-        # Шаг 4/5: Компиляция плагина и запуск юнит-тестов
         Show-Banner
-        Write-BoxLeft ("Проект: " + $root) "DarkGray"
-        Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+        Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+        Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
         Write-ThinBorder
-        Write-BoxStatus "[ OK ]" "Green" "Visual Studio 2022 (C++ x64) и CMake готовы." "Gray"
-        Write-BoxStatus "[ OK ]" "Green" "Зависимости OBS Studio 31.1.1 / Qt6 / obs-deps загружены." "Gray"
-        Write-ProgressLine 70 "Шаг 4/5: Компиляция плагина и тесты"
-        Write-BoxStatus "[ .. ]" "Cyan" "Собираю obs-desktop-app-mixer.dll (RelWithDebInfo)..." "Cyan"
+        Write-BoxStatus "[ OK ]" "Green" $T.ToolsReady "Gray"
+        Write-BoxStatus "[ OK ]" "Green" $T.DepsReady "Gray"
+        Write-ProgressLine 70 $T.Step4
+        Write-BoxStatus "[ .. ]" "Cyan" $T.BuildingMsg "Cyan"
         Write-BotBorder
         Write-Host ""
 
         & $cmakeExe --build --preset windows-x64 --config RelWithDebInfo
-        if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки CMake (код $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw ($T.BuildErr -f $LASTEXITCODE) }
 
         $testsExe = Join-Path $root "build_x64\RelWithDebInfo\mixer_core_tests.exe"
         if (Test-Path -LiteralPath $testsExe) {
             & $testsExe
-            if ($LASTEXITCODE -ne 0) { throw "Юнит-тесты аудио-ядра завершились с ошибкой (код $LASTEXITCODE)" }
+            if ($LASTEXITCODE -ne 0) { throw ($T.TestsErr -f $LASTEXITCODE) }
         }
     } finally {
         Pop-Location
@@ -282,41 +381,39 @@ try {
 
     $dllPath = Join-Path $root "build_x64\RelWithDebInfo\$pluginName.dll"
     if (-not (Test-Path -LiteralPath $dllPath)) {
-        throw "После сборки не найден файл $dllPath"
+        throw ($T.DllNotBuiltErr + $dllPath)
     }
 
-    # Автоматически обновляем релизный пакет в папке release/
     $releaseScript = Join-Path $root "build-release.bat"
     if (Test-Path -LiteralPath $releaseScript) {
         & cmd /c "`"$releaseScript`" --no-pause" | Out-Null
     }
 
-    # Шаг 5/5: Установка собранного плагина в OBS Studio
     Show-Banner
-    Write-BoxLeft ("Проект: " + $root) "DarkGray"
-    Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+    Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+    Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
     Write-ThinBorder
-    Write-BoxStatus "[ OK ]" "Green" "Компоненты (VS 2022 C++, CMake, OBS SDK, Qt6) готовы." "Gray"
-    Write-BoxStatus "[ OK ]" "Green" "Плагин собран и юнит-тесты аудио-ядра пройдены." "Gray"
-    Write-ProgressLine 90 "Шаг 5/5: Установка плагина в OBS Studio"
+    Write-BoxStatus "[ OK ]" "Green" $T.AllDepsOk "Gray"
+    Write-BoxStatus "[ OK ]" "Green" $T.BuildTestsOk "Gray"
+    Write-ProgressLine 90 $T.Step5
 
     while (Get-Process -Name "obs64","obs32" -ErrorAction SilentlyContinue) {
-        Write-BoxStatus "[WARN]" "Yellow" "OBS Studio запущен! Закройте OBS для завершения установки." "Yellow"
-        Write-BoxLeft "Закройте OBS Studio и нажмите [Enter] (или [Q] чтобы пропустить установку)..." "Gray"
+        Write-BoxStatus "[WARN]" "Yellow" $T.ObsRunning "Yellow"
+        Write-BoxLeft $T.ObsWaitPrompt "Gray"
         Write-BotBorder
         Write-Host ""
         $key = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
         if ($key.Character -eq 'q' -or $key.Character -eq 'Q' -or $key.VirtualKeyCode -eq 27) {
-            Write-Host "  Сборка готова, установка в ProgramData пропущена." -ForegroundColor Yellow
+            Write-Host ("  " + $T.InstallSkipped) -ForegroundColor Yellow
             Wait-ExitKey
             return
         }
         Show-Banner
-        Write-BoxLeft ("Проект: " + $root) "DarkGray"
-        Write-BoxLeft ("Цель:   " + $dst) "DarkGray"
+        Write-BoxLeft ($T.ProjectLabel + $root) "DarkGray"
+        Write-BoxLeft ($T.TargetLabel + $dst) "DarkGray"
         Write-ThinBorder
-        Write-BoxStatus "[ OK ]" "Green" "Плагин собран и юнит-тесты аудио-ядра пройдены." "Gray"
-        Write-ProgressLine 92 "Шаг 5/5: Повторная проверка OBS Studio"
+        Write-BoxStatus "[ OK ]" "Green" $T.BuildTestsOk "Gray"
+        Write-ProgressLine 92 $T.Step5Retry
     }
 
     $dstBin    = Join-Path $dst "bin\64bit"
@@ -324,26 +421,26 @@ try {
     New-Item -ItemType Directory -Force -Path $dstBin, $dstLocale | Out-Null
 
     Copy-Item -LiteralPath $dllPath -Destination (Join-Path $dstBin "$pluginName.dll") -Force
-    Write-BoxStatus "[ OK ]" "Green" "Скопирован DLL -> bin\64bit\$pluginName.dll" "Gray"
+    Write-BoxStatus "[ OK ]" "Green" ($T.DllCopied -f $pluginName) "Gray"
 
     $localeSrc = Join-Path $root "data\locale"
     if (Test-Path -LiteralPath $localeSrc) {
         Copy-Item -Path (Join-Path $localeSrc "*.ini") -Destination $dstLocale -Force
-        Write-BoxStatus "[ OK ]" "Green" "Скопированы локализации (ru-RU / en-US)." "Gray"
+        Write-BoxStatus "[ OK ]" "Green" $T.LocalesCopied "Gray"
     }
 
-    Write-ProgressLine 100 "Готово! Сборка и установка завершены"
+    Write-ProgressLine 100 $T.DoneLabel
     Write-MidBorder "Green"
     Write-BoxCenter "" "Green" "Green"
-    Write-BoxCenter "■  seebooya's mixer for OBS собран и установлен!  ■" "Green" "Green"
+    Write-BoxCenter $T.SuccessTitle "Green" "Green"
     Write-BoxCenter "" "Green" "Green"
-    Write-BoxLeft "Готовые релизные файлы также сохранены в папке: release\" "Gray" "Green"
-    Write-BoxLeft "Запустите OBS -> Док-панели -> Микшер окон (Рабочий стол)" "White" "Green"
+    Write-BoxLeft $T.ReleaseSaved "Gray" "Green"
+    Write-BoxLeft $T.OpenHint "White" "Green"
     Write-BoxCenter "" "Green" "Green"
     Write-BotBorder "Green"
 } catch {
     Write-ThinBorder "Red"
-    Write-BoxStatus "[FAIL]" "Red" "Ошибка во время сборки/установки:" "Red"
+    Write-BoxStatus "[FAIL]" "Red" $T.ErrHeader "Red"
     Write-BoxLeft $_.Exception.Message "Yellow"
     Write-BotBorder "Red"
 }
