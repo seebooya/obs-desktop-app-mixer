@@ -8,6 +8,8 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
+#include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QStyle>
 #include <QStyleOptionSlider>
@@ -22,6 +24,27 @@ namespace {
 constexpr int kSliderMax = 1000;
 constexpr int kVerticalCardWidth = 100;
 constexpr int kVerticalTextMaxWidth = 86;
+
+QIcon makePinIcon(const QColor &color)
+{
+	QPixmap pm(14, 14);
+	pm.fill(Qt::transparent);
+
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(Qt::NoPen);
+	p.setBrush(color);
+
+	// Crisp vertical pushpin silhouette
+	p.drawRoundedRect(QRectF(3.5, 1.5, 7.0, 2.0), 0.8, 0.8);
+	p.drawRect(QRectF(5.2, 3.3, 3.6, 3.8));
+	p.drawRoundedRect(QRectF(2.8, 6.8, 8.4, 2.0), 0.8, 0.8);
+
+	QPen needlePen(color, 1.5, Qt::SolidLine, Qt::RoundCap);
+	p.setPen(needlePen);
+	p.drawLine(QPointF(7.0, 8.8), QPointF(7.0, 12.6));
+	return QIcon(pm);
+}
 } // namespace
 
 ResettableSlider::ResettableSlider(Qt::Orientation orientation, QWidget *parent)
@@ -188,9 +211,9 @@ AppChannelWidget::AppChannelWidget(const ChannelSnapshot &initial, Qt::Orientati
 	soloBtn_->setToolTip(QString::fromUtf8(obs_module_text("Channel.SoloTooltip")));
 
 	pinBtn_ = new QToolButton(this);
-	pinBtn_->setText(QString::fromUtf8("\xF0\x9F\x93\x8C")); // pushpin
 	pinBtn_->setCheckable(true);
 	pinBtn_->setFixedSize(24, 22);
+	pinBtn_->setIconSize(QSize(14, 14));
 	pinBtn_->setToolTip(QString::fromUtf8(obs_module_text("Channel.PinTooltip")));
 
 	removeBtn_ = new QToolButton(this);
@@ -390,16 +413,17 @@ void AppChannelWidget::updateGainLabel(float db, bool muted)
 void AppChannelWidget::updateButtonStyles(bool muted, bool solo, bool pinned, bool active)
 {
 	muteBtn_->setStyleSheet(
-		muted ? "QToolButton { background-color: #c93b3b; color: white; font-weight: bold; border-radius: 3px; }"
-		      : "QToolButton { font-weight: bold; border-radius: 3px; }");
+		muted ? "QToolButton { background-color: #c93b3b; color: white; font-weight: bold; border-radius: 3px; padding: 0px; }"
+		      : "QToolButton { font-weight: bold; border-radius: 3px; padding: 0px; }");
 
 	soloBtn_->setStyleSheet(
-		solo ? "QToolButton { background-color: #d49b24; color: #111; font-weight: bold; border-radius: 3px; }"
-		     : "QToolButton { font-weight: bold; border-radius: 3px; }");
+		solo ? "QToolButton { background-color: #d49b24; color: #111; font-weight: bold; border-radius: 3px; padding: 0px; }"
+		     : "QToolButton { font-weight: bold; border-radius: 3px; padding: 0px; }");
 
 	pinBtn_->setStyleSheet(
-		pinned ? "QToolButton { background-color: #3a72c4; color: white; border-radius: 3px; }"
-		       : "QToolButton { border-radius: 3px; }");
+		pinned ? "QToolButton { background-color: #3a72c4; color: white; border-radius: 3px; padding: 0px; }"
+		       : "QToolButton { border-radius: 3px; padding: 0px; }");
+	pinBtn_->setIcon(makePinIcon(pinned ? QColor(Qt::white) : palette().color(QPalette::ButtonText)));
 
 	soloBtn_->setEnabled(active);
 	removeBtn_->setVisible(!active);

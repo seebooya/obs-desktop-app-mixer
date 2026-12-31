@@ -26,14 +26,14 @@
 
 ## 🖼️ Screenshots / Скриншоты
 
-> 💡 *Чтобы добавить скриншоты интерфейса (горизонтальный и вертикальный вид микшера, переключение сцен), загрузите изображения в папку `docs/screenshots/` и раскомментируйте блок ниже:*
-
-<!--
 <p align="center">
-  <img src="docs/screenshots/dock-horizontal.png" alt="Horizontal Mixer View" width="46%" />
-  <img src="docs/screenshots/dock-vertical.png" alt="Vertical Mixer View" width="46%" />
+  <img src="docs/screenshots/dock-horizontal.png" alt="Horizontal Mixer View — Shared Scene" width="46%" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/dock-vertical.png" alt="Vertical Mixer View — Per-Scene Separate Override" width="47%" />
 </p>
--->
+<p align="center">
+  <sub><b>Left:</b> Horizontal view · Shared scene settings &nbsp;|&nbsp; <b>Right:</b> Vertical console view · Per-scene <i>Separate</i> settings</sub>
+</p>
 
 ---
 
