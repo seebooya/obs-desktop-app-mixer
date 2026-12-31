@@ -7,8 +7,12 @@
   <a href="https://github.com/seebooya/obs-desktop-app-mixer/releases">
     <img src="https://img.shields.io/github/downloads/seebooya/obs-desktop-app-mixer/total?style=for-the-badge&color=0969da&label=Downloads" alt="Downloads" />
   </a>
-  <img src="https://img.shields.io/badge/Windows-10%2021H2%2B%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
-  <img src="https://img.shields.io/badge/OBS%20Studio-30.0%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30+" />
+  <a href="https://www.microsoft.com/windows">
+    <img src="https://img.shields.io/badge/Windows-10%2021H2%2B%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
+  </a>
+  <a href="https://obsproject.com/">
+    <img src="https://img.shields.io/badge/OBS%20Studio-30.0%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30+" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/seebooya/obs-desktop-app-mixer?style=for-the-badge&color=6e7781" alt="License" />
   </a>
