@@ -1,8 +1,39 @@
 # seebooya's mixer for OBS (Desktop App Audio Mixer)
 
 <p align="center">
-  <a href="#-русский"><b>🇷🇺 Русский</b></a> &nbsp;|&nbsp; <a href="#-english"><b>🇬🇧 English</b></a>
+  <a href="https://github.com/seebooya/obs-desktop-app-mixer/releases/latest">
+    <img src="https://img.shields.io/github/v/release/seebooya/obs-desktop-app-mixer?style=for-the-badge&color=2ea44f&label=Download" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/seebooya/obs-desktop-app-mixer/releases">
+    <img src="https://img.shields.io/github/downloads/seebooya/obs-desktop-app-mixer/total?style=for-the-badge&color=0969da&label=Downloads" alt="Downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%2021H2%2B%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/OBS%20Studio-30.0%2B-302E31?style=for-the-badge&logo=obsstudio" alt="OBS Studio 30+" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/seebooya/obs-desktop-app-mixer?style=for-the-badge&color=6e7781" alt="License" />
+  </a>
 </p>
+
+<p align="center">
+  <a href="https://github.com/seebooya/obs-desktop-app-mixer/releases/latest"><b>⬇️ Скачать последний релиз / Download Latest Release</b></a>
+</p>
+
+<p align="center">
+  <a href="#-русский"><b>🇷🇺 Русский</b></a> &nbsp;|&nbsp; <a href="#-english"><b>🇬🇧 English</b></a> &nbsp;|&nbsp; <a href="#-screenshots--скриншоты"><b>🖼️ Screenshots</b></a>
+</p>
+
+---
+
+## 🖼️ Screenshots / Скриншоты
+
+> 💡 *Чтобы добавить скриншоты интерфейса (горизонтальный и вертикальный вид микшера, переключение сцен), загрузите изображения в папку `docs/screenshots/` и раскомментируйте блок ниже:*
+
+<!--
+<p align="center">
+  <img src="docs/screenshots/dock-horizontal.png" alt="Horizontal Mixer View" width="46%" />
+  <img src="docs/screenshots/dock-vertical.png" alt="Vertical Mixer View" width="46%" />
+</p>
+-->
 
 ---
 
