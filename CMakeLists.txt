@@ -19,7 +19,9 @@ if(WIN32)
 endif()
 
 # Platform-independent DSP & mixer core library (also used by unit tests)
-add_library(desktop_app_mixer_core STATIC
+add_library(
+  desktop_app_mixer_core
+  STATIC
   src/core/audio-ring-buffer.hpp
   src/core/gain-math.hpp
   src/core/process-tree.hpp
@@ -66,11 +68,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE
 
 target_compile_definitions(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE
-    NOMINMAX
-    WIN32_LEAN_AND_MEAN
-    _WIN32_WINNT=0x0A00
-    NTDDI_VERSION=0x0A00000B
+  PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A00000B
 )
 
 target_sources(
@@ -99,15 +97,7 @@ target_sources(
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE
-    mmdevapi
-    avrt
-    ole32
-    uuid
-    shell32
-    user32
-    gdi32
-    propsys
+  PRIVATE mmdevapi avrt ole32 uuid shell32 user32 gdi32 propsys
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
