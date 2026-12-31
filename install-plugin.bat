@@ -336,7 +336,22 @@ try {
         }
         Write-BoxStatus "[ OK ]" "Green" ("Скопированы локализации: $localeCount файл(а) (ru-RU / en-US)") "Gray"
     } else {
-        Write-BoxStatus "[WARN]" "Yellow" "Файлы локализации (*.ini) не найдены — язык по умолчанию." "Yellow"
+        Write-BoxStatus "[ .. ]" "Cyan" "Загружаю локализации (ru-RU / en-US) с GitHub..." "Cyan"
+        $rawBase = "https://raw.githubusercontent.com/seebooya/obs-desktop-app-mixer/main/data/locale"
+        foreach ($locFile in @("ru-RU.ini", "en-US.ini")) {
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri "$rawBase/$locFile" -OutFile (Join-Path $dstLocale $locFile) -TimeoutSec 10 -UseBasicParsing
+                $localeCount++
+            } catch {
+                # Offline fallback: plugin still works with fallback keys
+            }
+        }
+        if ($localeCount -gt 0) {
+            Write-BoxStatus "[ OK ]" "Green" ("Загружены локализации с GitHub: $localeCount файл(а) (ru-RU / en-US)") "Gray"
+        } else {
+            Write-BoxStatus "[WARN]" "Yellow" "Файлы локализации (*.ini) не найдены — проверьте интернет или ZIP." "Yellow"
+        }
     }
 
     # Шаг 4: Итог

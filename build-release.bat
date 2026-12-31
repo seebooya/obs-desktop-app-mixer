@@ -88,8 +88,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 # 3. Упаковываем готовый ZIP для GitHub Releases
 Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
-# 4. Также сохраняем отдельный DLL рядом в release/ (удобно для ручной установки)
+# 4. Также сохраняем отдельный DLL и автоустановщик рядом в release/
 Copy-Item -LiteralPath $dllPath -Destination (Join-Path $releaseRoot "$pluginName.dll") -Force
+Copy-Item -LiteralPath (Join-Path $root "install-plugin.bat") -Destination (Join-Path $releaseRoot "install-plugin.bat") -Force
 
 # 5. Считаем SHA-256 контрольную сумму для GitHub Release Notes
 $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -98,4 +99,5 @@ $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvar
 Write-Host ""
 Write-Host "  [OK] Релизный архив с автоустановщиком: $zipPath" -ForegroundColor Green
 Write-Host "  [OK] Отдельный DLL:                     $releaseRoot\$pluginName.dll" -ForegroundColor Green
+Write-Host "  [OK] Автоустановщик для DLL:            $releaseRoot\install-plugin.bat" -ForegroundColor Green
 Write-Host "  [OK] SHA-256:                           $hash" -ForegroundColor Cyan
