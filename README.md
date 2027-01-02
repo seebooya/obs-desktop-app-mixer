@@ -66,30 +66,24 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 - **Windows 10 21H2 / build 20348+** or **Windows 11** (64-bit).
 - **OBS Studio 30.0+** (built against OBS Studio 31.1.1 SDK / Qt6).
 
-### Installation (3 options)
+### Installation
 
-#### Option 1 — 1-Click Auto-Installer (Recommended)
+#### Option 1 — Standard Windows Installer (Recommended)
 
-1. Download **`install-plugin.bat`** from [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest) (only this single file is needed!).
-2. Close OBS Studio and run **`install-plugin.bat`** (accept Administrator prompt).
-3. It will automatically download the latest release from GitHub, extract it, and install the plugin + EN/RU locales into OBS Studio.
+1. Close OBS Studio.
+2. Download **`obs-desktop-app-mixer-<version>-windows-x64-installer.exe`** from [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest) (built directly from source in GitHub Actions using Inno Setup).
+3. Run the installer — it installs the plugin and EN/RU locales into the official OBS Studio plugin folder (`C:\ProgramData\obs-studio\plugins\obs-desktop-app-mixer`) and registers a standard uninstaller in **Windows Settings → Apps**.
 
-#### Option 2 — Offline / Existing File (`.zip` or `.dll`)
+#### Option 2 — Clean Portable ZIP (No scripts)
 
-- Download **`seebooya-obs-mixer-v1.1.0-windows-x64.zip`**, extract it, and run **`install-plugin.bat`** (installs offline from the local files).
-- Or **drag and drop** any existing `.dll` / `.zip` directly onto **`install-plugin.bat`**.
+1. Close OBS Studio.
+2. Download **`obs-desktop-app-mixer-<version>-windows-x64.zip`** from [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest).
+3. Extract the `obs-desktop-app-mixer` folder directly into `C:\ProgramData\obs-studio\plugins\` (so `obs-desktop-app-mixer.dll` is at `C:\ProgramData\obs-studio\plugins\obs-desktop-app-mixer\bin\64bit\obs-desktop-app-mixer.dll`).
 
-#### Option 3 — One-click local build from source (auto-downloads all dependencies)
+#### Option 3 — Build from source
 
-1. Download or clone this repository.
-2. Run **`build-and-install.bat`** — it automatically checks for and pulls everything required:
-   - **Visual Studio 2022 C++ Build Tools** (via `winget`),
-   - **CMake 3.28+** (via `winget`),
-   - **OBS Studio 31.1.1 SDK**, **Qt6**, and **obs-deps** (automatically via `buildspec.json`),
-   builds `obs-desktop-app-mixer.dll`, runs the core audio unit tests, generates the release bundle in `release\`, and installs the plugin into OBS Studio.
-
-> To package a GitHub Release archive from an existing `build_x64` build, run **`build-release.bat`**.  
-> To cleanly remove the plugin from OBS Studio, run **`uninstall-plugin.bat`**.
+1. Clone this repository and run **`build-and-install.bat`** (or configure/build manually with CMake below).
+2. To package a local portable ZIP (and Inno Setup installer if Inno Setup 6 is installed), run **`build-release.bat`**.
 
 ### Usage in OBS
 
@@ -128,30 +122,24 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 - **Windows 10 версии 21H2 / build 20348+** или **Windows 11** (64-bit).
 - **OBS Studio 30.0+** (собрано под SDK OBS Studio 31.1.1 / Qt6).
 
-### Установка (3 способа)
+### Установка
 
-#### Способ 1 — Автоустановщик в 1 клик (рекомендуется)
+#### Способ 1 — Стандартный установщик Windows (рекомендуется)
 
-1. Скачайте всего один файл **`install-plugin.bat`** из раздела [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest).
-2. Закройте OBS Studio и запустите **`install-plugin.bat`** (подтвердите права Администратора).
-3. Скрипт сам скачает последний релиз с GitHub, распакует его и установит плагин вместе с локализациями (EN/RU) в OBS Studio.
+1. Закройте OBS Studio.
+2. Скачайте **`obs-desktop-app-mixer-<version>-windows-x64-installer.exe`** из раздела [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest) (собирается напрямую из исходников в GitHub Actions на Inno Setup).
+3. Запустите установщик — он установит плагин и локализации (EN/RU) в официальную папку плагинов OBS Studio (`C:\ProgramData\obs-studio\plugins\obs-desktop-app-mixer`) и добавит стандартное удаление в **Параметры Windows → Приложения**.
 
-#### Способ 2 — Офлайн-установка из архива или `.dll`
+#### Способ 2 — Чистый Portable ZIP (без скриптов)
 
-- Скачайте **`seebooya-obs-mixer-v1.1.0-windows-x64.zip`**, распакуйте и запустите **`install-plugin.bat`** (установит локально без скачивания).
-- Либо **перетащите** любой готовый `.dll` или `.zip` прямо на **`install-plugin.bat`**.
+1. Закройте OBS Studio.
+2. Скачайте **`obs-desktop-app-mixer-<version>-windows-x64.zip`** из раздела [**Releases**](https://github.com/seebooya/obs-desktop-app-mixer/releases/latest).
+3. Распакуйте папку `obs-desktop-app-mixer` из архива в `C:\ProgramData\obs-studio\plugins\` (должно получиться `C:\ProgramData\obs-studio\plugins\obs-desktop-app-mixer\bin\64bit\obs-desktop-app-mixer.dll`).
 
-#### Способ 3 — Локальная сборка из исходников в 1 клик (с автозагрузкой компонентов)
+#### Способ 3 — Сборка из исходников
 
-1. Скачайте или клонируйте репозиторий.
-2. Запустите **`build-and-install.bat`** — скрипт сам проверит и при необходимости установит/подтянет:
-   - **Visual Studio 2022 C++ Build Tools** (через `winget`),
-   - **CMake 3.28+** (через `winget`),
-   - **OBS Studio 31.1.1 SDK**, **Qt6** и **obs-deps** (автоматически через `buildspec.json`),
-   соберёт `obs-desktop-app-mixer.dll`, прогонит юнит-тесты аудио-ядра, обновит релизный пакет в папке `release\` и установит плагин в OBS Studio.
-
-> Для упаковки релизного архива для GitHub Releases из уже собранного `build_x64` запустите **`build-release.bat`**.  
-> Для полного удаления плагина из OBS Studio используйте **`uninstall-plugin.bat`**.
+1. Склонируйте репозиторий и запустите **`build-and-install.bat`** (либо соберите вручную через CMake ниже).
+2. Для локальной упаковки portable ZIP (и Inno Setup `.exe`, если установлен Inno Setup 6) запустите **`build-release.bat`**.
 
 ### Как пользоваться в OBS
 

@@ -17,89 +17,102 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $root = $env:PLUGIN_ROOT.TrimEnd("\")
-$buildSpec = Get-Content -LiteralPath (Join-Path $root "buildspec.json") -Raw | ConvertFrom-Json
-$pluginName = $buildSpec.name
-$version    = $buildSpec.version
+$buildSpec   = Get-Content -LiteralPath (Join-Path $root "buildspec.json") -Raw | ConvertFrom-Json
+$pluginName  = $buildSpec.name
+$displayName = if ($buildSpec.displayName) { $buildSpec.displayName } else { $pluginName }
+$version     = $buildSpec.version
+$publisher   = if ($buildSpec.author) { $buildSpec.author } else { "seebooya" }
+$website     = if ($buildSpec.website) { $buildSpec.website } else { "https://github.com/seebooya/obs-desktop-app-mixer" }
+
+$numParts = @(($version -split '-')[0] -split '\.')
+while ($numParts.Count -lt 4) { $numParts += '0' }
+$numericVersion = ($numParts[0..3] -join '.')
 
 $dllCandidates = @(
-    (Join-Path $root "build_x64\RelWithDebInfo\$pluginName.dll"),
-    (Join-Path $root "build_x64\Release\$pluginName.dll")
+    (Join-Path $root "build_x64\Release\$pluginName.dll"),
+    (Join-Path $root "build_x64\RelWithDebInfo\$pluginName.dll")
 )
 $dllPath = $dllCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $dllPath) {
     throw "Собранный $pluginName.dll не найден! Сначала соберите проект (build-and-install.bat или cmake --build)."
 }
 
-$releaseRoot = Join-Path $root "release"
-$bundleName  = "seebooya-obs-mixer-v$version-windows-x64"
-$stageDir    = Join-Path $releaseRoot $bundleName
-$zipPath     = Join-Path $releaseRoot "$bundleName.zip"
-$shaPath     = "$zipPath.sha256"
+$releaseRoot   = Join-Path $root "release"
+$bundleName    = "$pluginName-$version-windows-x64"
+$stageRoot     = Join-Path $releaseRoot "stage-portable"
+$stageApp      = Join-Path $stageRoot $pluginName
+$zipPath       = Join-Path $releaseRoot "$bundleName.zip"
+$installerBase = "$bundleName-installer"
+$installerPath = Join-Path $releaseRoot "$installerBase.exe"
+$sumsPath      = Join-Path $releaseRoot "SHA256SUMS.txt"
 
-if (Test-Path -LiteralPath $stageDir) {
-    Remove-Item -LiteralPath $stageDir -Recurse -Force
-}
-if (Test-Path -LiteralPath $zipPath) {
-    Remove-Item -LiteralPath $zipPath -Force
-}
+if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+if (Test-Path -LiteralPath $zipPath)   { Remove-Item -LiteralPath $zipPath -Force }
+if (Test-Path -LiteralPath $installerPath) { Remove-Item -LiteralPath $installerPath -Force }
 
-$stageBin    = Join-Path $stageDir "bin\64bit"
-$stageLocale = Join-Path $stageDir "data\locale"
+$stageBin    = Join-Path $stageApp "bin\64bit"
+$stageLocale = Join-Path $stageApp "data\locale"
 New-Item -ItemType Directory -Force -Path $stageBin, $stageLocale | Out-Null
 
-# 1. Копируем DLL, локализации и автоустановщики в релизную папку
+# 1. Stage clean portable plugin files (DLL + locales + LICENSE only — zero .bat scripts)
 Copy-Item -LiteralPath $dllPath -Destination (Join-Path $stageBin "$pluginName.dll") -Force
 Copy-Item -Path (Join-Path $root "data\locale\*.ini") -Destination $stageLocale -Force
-Copy-Item -LiteralPath (Join-Path $root "install-plugin.bat") -Destination (Join-Path $stageDir "install-plugin.bat") -Force
-if (Test-Path -LiteralPath (Join-Path $root "uninstall-plugin.bat")) {
-    Copy-Item -LiteralPath (Join-Path $root "uninstall-plugin.bat") -Destination (Join-Path $stageDir "uninstall-plugin.bat") -Force
-}
-if (Test-Path -LiteralPath (Join-Path $root "LICENSE")) {
-    Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $stageDir "LICENSE") -Force
+$licensePath = Join-Path $root "LICENSE"
+if (Test-Path -LiteralPath $licensePath) {
+    Copy-Item -LiteralPath $licensePath -Destination (Join-Path $stageApp "LICENSE") -Force
 }
 
-# 2. Генерируем краткую инструкцию README.txt внутри релизного архива
-$quickReadme = @"
-========================================================================
-  seebooya's mixer for OBS (v$version) — Windows 10/11 x64
-========================================================================
+# 2. Pack clean portable ZIP (extracts obs-desktop-app-mixer\ directly into C:\ProgramData\obs-studio\plugins\)
+Compress-Archive -Path $stageApp -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
-БЫСТРАЯ УСТАНОВКА (1 КЛИК):
-  1. Закройте OBS Studio.
-  2. Распакуйте весь архив в любую папку.
-  3. Запустите install-plugin.bat и подтвердите права Администратора.
-  4. Откройте OBS Studio. В док-панели «Источники» нажмите «+» и выберите
-     «Рабочий стол (Микшер окон)» (обязательно! без него звук окон не попадёт в стрим).
-  5. Откройте Док-панели -> Микшер окон (Рабочий стол).
+# 3. Build Inno Setup 6 .exe installer if ISCC.exe is installed locally
+$iscc = @(
+    (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 
-УДАЛЕНИЕ:
-  Закройте OBS Studio и запустите uninstall-plugin.bat.
+$builtInstaller = $false
+$issScript = Join-Path $root "cmake\windows\resources\installer-Windows.iss"
+if ($iscc -and (Test-Path -LiteralPath $issScript)) {
+    Write-Host "  [*] Compiling Inno Setup installer via $iscc..." -ForegroundColor Cyan
+    & $iscc `
+        "/DMyAppName=$pluginName" `
+        "/DMyAppDisplayName=$displayName" `
+        "/DMyAppVersion=$version" `
+        "/DMyAppNumericVersion=$numericVersion" `
+        "/DMyAppPublisher=$publisher" `
+        "/DMyAppURL=$website" `
+        "/DSourceDir=$stageApp" `
+        "/DLicensePath=$licensePath" `
+        "/DOutputDir=$releaseRoot" `
+        "/DOutputBaseFilename=$installerBase" `
+        $issScript
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $installerPath)) {
+        $builtInstaller = $true
+    }
+}
 
-QUICK INSTALL (ENGLISH):
-  1. Close OBS Studio.
-  2. Extract the entire archive to any folder.
-  3. Run install-plugin.bat (confirm Administrator prompt).
-  4. Open OBS Studio. In the "Sources" dock, click "+" and select
-     "Desktop Audio (App Mixer)" (required! otherwise window audio won't reach your stream).
-  5. Open Docks -> Desktop App Audio Mixer.
-========================================================================
-"@
+Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+
+# 4. Write SHA256SUMS.txt
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText((Join-Path $stageDir "README.txt"), $quickReadme, $utf8NoBom)
-
-# 3. Упаковываем готовый ZIP для GitHub Releases
-Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
-
-# 4. Также сохраняем отдельный DLL и автоустановщик рядом в release/
-Copy-Item -LiteralPath $dllPath -Destination (Join-Path $releaseRoot "$pluginName.dll") -Force
-Copy-Item -LiteralPath (Join-Path $root "install-plugin.bat") -Destination (Join-Path $releaseRoot "install-plugin.bat") -Force
-
-# 5. Считаем SHA-256 контрольную сумму для GitHub Release Notes
-$hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-[System.IO.File]::WriteAllText($shaPath, "$hash  $bundleName.zip`r`n", $utf8NoBom)
+$sumLines  = [System.Collections.Generic.List[string]]::new()
+$zipHash   = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$sumLines.Add("$zipHash  $bundleName.zip")
+if ($builtInstaller) {
+    $exeHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumLines.Add("$exeHash  $installerBase.exe")
+}
+[IO.File]::WriteAllText($sumsPath, (($sumLines -join "`r`n") + "`r`n"), $utf8NoBom)
 
 Write-Host ""
-Write-Host "  [OK] Релизный архив с автоустановщиком: $zipPath" -ForegroundColor Green
-Write-Host "  [OK] Отдельный DLL:                     $releaseRoot\$pluginName.dll" -ForegroundColor Green
-Write-Host "  [OK] Автоустановщик для DLL:            $releaseRoot\install-plugin.bat" -ForegroundColor Green
-Write-Host "  [OK] SHA-256:                           $hash" -ForegroundColor Cyan
+Write-Host "  [OK] Portable ZIP:      $zipPath" -ForegroundColor Green
+Write-Host "       SHA-256:           $zipHash" -ForegroundColor Cyan
+if ($builtInstaller) {
+    Write-Host "  [OK] Inno Setup EXE:    $installerPath" -ForegroundColor Green
+    Write-Host "       SHA-256:           $exeHash" -ForegroundColor Cyan
+} else {
+    Write-Host "  [INFO] Inno Setup 6 (ISCC.exe) not found locally — .exe installer is built automatically in GitHub Actions." -ForegroundColor Yellow
+}
+Write-Host "  [OK] Checksums:         $sumsPath" -ForegroundColor Green
