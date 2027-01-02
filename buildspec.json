@@ -38,7 +38,7 @@
     },
     "name": "obs-desktop-app-mixer",
     "displayName": "seebooya's mixer for OBS",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "author": "seebooya",
     "website": "https://github.com/seebooya/obs-desktop-app-mixer",
     "email": "noreply@example.com"
