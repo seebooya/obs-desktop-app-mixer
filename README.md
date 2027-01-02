@@ -76,7 +76,7 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 
 #### Option 2 — Offline / Existing File (`.zip` or `.dll`)
 
-- Download **`seebooya-obs-mixer-v1.0.1-windows-x64.zip`**, extract it, and run **`install-plugin.bat`** (installs offline from the local files).
+- Download **`seebooya-obs-mixer-v1.1.0-windows-x64.zip`**, extract it, and run **`install-plugin.bat`** (installs offline from the local files).
 - Or **drag and drop** any existing `.dll` / `.zip` directly onto **`install-plugin.bat`**.
 
 #### Option 3 — One-click local build from source (auto-downloads all dependencies)
@@ -138,7 +138,7 @@ An independent per-window **Desktop Audio mixer** plugin for **OBS Studio (Windo
 
 #### Способ 2 — Офлайн-установка из архива или `.dll`
 
-- Скачайте **`seebooya-obs-mixer-v1.0.1-windows-x64.zip`**, распакуйте и запустите **`install-plugin.bat`** (установит локально без скачивания).
+- Скачайте **`seebooya-obs-mixer-v1.1.0-windows-x64.zip`**, распакуйте и запустите **`install-plugin.bat`** (установит локально без скачивания).
 - Либо **перетащите** любой готовый `.dll` или `.zip` прямо на **`install-plugin.bat`**.
 
 #### Способ 3 — Локальная сборка из исходников в 1 клик (с автозагрузкой компонентов)
